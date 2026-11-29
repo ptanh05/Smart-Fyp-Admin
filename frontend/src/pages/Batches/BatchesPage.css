@@ -917,6 +917,39 @@
   gap: 0.35rem;
 }
 
+.utc-create-batch-date-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 0.45rem 1.5rem 0.65rem;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.utc-create-batch-date-grid .utc-form-group {
+  min-width: 0;
+  margin: 0;
+}
+
+.utc-create-batch-date-grid .utc-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.utc-date-help-text {
+  color: #64748b;
+  margin-top: 0.3rem;
+  display: block;
+  line-height: 1.35;
+}
+
+@media (max-width: 560px) {
+  .utc-create-batch-date-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .utc-form-group {
   display: flex;
   flex-direction: column;

@@ -2860,7 +2860,7 @@ export const BatchesPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                <div className="utc-create-batch-date-grid">
                   <div className="utc-form-group">
                     <label>Ngày Bắt Đầu (*):</label>
                     <input
@@ -2889,7 +2889,7 @@ export const BatchesPage: React.FC = () => {
                       onChange={(e) => setNewEndDate(e.target.value)}
                       className="utc-input"
                     />
-                    <small style={{ color: '#64748b', marginTop: '0.3rem', display: 'block' }}>
+                    <small className="utc-date-help-text">
                       Tối thiểu 50 ngày sau ngày bắt đầu.
                     </small>
                   </div>
