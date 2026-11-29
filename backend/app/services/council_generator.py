@@ -5,13 +5,19 @@ from django.db.models import Max, Q
 from app.models import (
     AcademicBatch,
     AuditLog,
+    CouncilLiveScore,
     CouncilMember,
     DefenseCouncil,
+    DefenseMinutesSignature,
     DefenseScheduleSlot,
     GraduationProject,
     Supervisor,
     SupervisorQuota,
 )
+
+# Statuses that indicate a project is in an active/completed defense state and must
+# NOT be re-assigned to a newly generated council.
+_ACTIVE_DEFENSE_STATUSES = {"DEFENDING", "DEFENDED", "PASSED", "FAILED"}
 
 
 class CouncilGeneratorEngine:
@@ -168,10 +174,11 @@ class CouncilGeneratorEngine:
 
         # Chỉ lấy các đề tài ĐỦ ĐIỀU KIỆN BẢO VỆ (GĐ6), không bảo lưu, không bị loại
         # và chưa nằm trong Hội đồng đã chốt điểm (is_finalized=True).
+        # Loại trừ các trạng thái đang bảo vệ / đã bảo vệ / đạt / không đạt khỏi pool xếp mới.
         eligible_q = (
             Q(is_eligible_for_defense=True)
             | Q(supervisor_defense_confirmed=True)
-            | Q(status__in=["DEFENSE_READY", "DEFENDING", "PASSED", "FAILED"])
+            | Q(status="DEFENSE_READY")
         )
         all_batch_qs = (
             GraduationProject.objects.filter(batch=batch, student__isnull=False)
@@ -180,23 +187,48 @@ class CouncilGeneratorEngine:
         )
         total_batch_projects = all_batch_qs.count()
 
-        # Dọn sạch gán HĐ/GVPB/Slot cũ bị lệch trên các sinh viên CHƯA đủ điều kiện bảo vệ (đang ở GĐ1-GĐ5)
-        ineligible_qs = (
-            GraduationProject.objects.filter(batch=batch)
-            .exclude(council__is_finalized=True)
-            .filter(
-                ~eligible_q
-                | Q(final_academic_eligibility="INELIGIBLE")
-                | Q(deferral_status="APPROVED")
-                | Q(status__in=["DEFERRED", "DISQUALIFIED"])
-            )
-        )
-        ineligible_ids = list(ineligible_qs.values_list("id", flat=True))
-        if ineligible_ids:
-            DefenseScheduleSlot.objects.filter(project_id__in=ineligible_ids).delete()
-            GraduationProject.objects.filter(id__in=ineligible_ids).update(
-                council=None, reviewer=None
-            )
+        # ------------------------------------------------------------------
+        # GUARD: refuse if any non-finalized council in this batch has active
+        # defense data (scores, signatures, or defending/defended projects).
+        # ------------------------------------------------------------------
+        old_unfinalized_qs = DefenseCouncil.objects.filter(batch=batch, is_finalized=False)
+        old_unfinalized_ids = list(old_unfinalized_qs.values_list("id", flat=True))
+        if old_unfinalized_ids:
+            if CouncilLiveScore.objects.filter(council_id__in=old_unfinalized_ids).exists():
+                return {
+                    "success": False,
+                    "conflict": True,
+                    "error": (
+                        "Không thể tái sinh Hội đồng: một hoặc nhiều Hội đồng chưa chốt "
+                        "đã có dữ liệu điểm chấm (CouncilLiveScore). "
+                        "Hãy xóa điểm hoặc chốt Hội đồng trước."
+                    ),
+                }
+            if DefenseMinutesSignature.objects.filter(council_id__in=old_unfinalized_ids).exists():
+                return {
+                    "success": False,
+                    "conflict": True,
+                    "error": (
+                        "Không thể tái sinh Hội đồng: một hoặc nhiều Hội đồng chưa chốt "
+                        "đã có chữ ký Biên bản bảo vệ. "
+                        "Hãy hủy chữ ký hoặc chốt Hội đồng trước."
+                    ),
+                }
+            if GraduationProject.objects.filter(
+                council_id__in=old_unfinalized_ids,
+                status__in=list(_ACTIVE_DEFENSE_STATUSES),
+            ).exists():
+                return {
+                    "success": False,
+                    "conflict": True,
+                    "error": (
+                        "Không thể tái sinh Hội đồng: một hoặc nhiều sinh viên đang "
+                        "ở trạng thái DEFENDING / DEFENDED / PASSED / FAILED. "
+                        "Hãy hoàn tất quy trình bảo vệ hoặc chốt Hội đồng trước."
+                    ),
+                }
+
+        # (cleanup is now deferred inside the atomic block below)
 
         unfinalized_batch_qs = all_batch_qs.exclude(council__is_finalized=True)
         unfinalized_count = unfinalized_batch_qs.count()
@@ -398,6 +430,7 @@ class CouncilGeneratorEngine:
 
         created_councils = []
         assignments = []
+        warnings = []
         supervisor_council_load = {}
 
         # Khởi tạo tải từ các Hội đồng đã chốt điểm (is_finalized=True)
@@ -407,6 +440,24 @@ class CouncilGeneratorEngine:
             supervisor_council_load[m.supervisor_id] = supervisor_council_load.get(m.supervisor_id, 0) + 1
 
         with transaction.atomic():
+            # --- Dọn sạch gán HĐ/GVPB/Slot cũ của sinh viên CHƯA đủ điều kiện (đang ở GĐ1-GĐ5) ---
+            ineligible_qs = (
+                GraduationProject.objects.filter(batch=batch)
+                .exclude(council__is_finalized=True)
+                .filter(
+                    ~eligible_q
+                    | Q(final_academic_eligibility="INELIGIBLE")
+                    | Q(deferral_status="APPROVED")
+                    | Q(status__in=["DEFERRED", "DISQUALIFIED"])
+                )
+            )
+            ineligible_ids = list(ineligible_qs.values_list("id", flat=True))
+            if ineligible_ids:
+                DefenseScheduleSlot.objects.filter(project_id__in=ineligible_ids).delete()
+                GraduationProject.objects.filter(id__in=ineligible_ids).update(
+                    council=None, reviewer=None
+                )
+
             # Xóa các hội đồng cũ (chưa chấm điểm / chưa chốt) để tránh trùng lặp khi bấm lại nút
             old_councils = DefenseCouncil.objects.filter(batch=batch, is_finalized=False)
             old_council_ids = list(old_councils.values_list("id", flat=True))
@@ -444,6 +495,36 @@ class CouncilGeneratorEngine:
 
                 council_number += 1
                 role_map = ["CHAIR", "SECRETARY", "SECRETARY", "MEMBER", "MEMBER"]
+
+                # --- Ưu tiên cứng: Chủ tịch phải có học vị TS trở lên ---
+                # Nếu người đầu tiên (xếp hạng cao nhất) chưa đủ, thử tráo với
+                # ứng viên TS+ trong danh sách candidates còn lại.
+                chair_candidate = ranked[0]
+                if cls._title_rank(chair_candidate) < 3:
+                    # Tìm thay thế TS+ từ candidates chưa được chọn
+                    chunk_sup_ids = {p.supervisor_id for p in chunk if p.supervisor_id}
+                    ranked_ids = {s.id for s in ranked}
+                    ts_spare = next(
+                        (s for s in supervisors
+                         if s.id not in ranked_ids
+                         and s.id not in chunk_sup_ids
+                         and cls._title_rank(s) >= 3),
+                        None,
+                    )
+                    if ts_spare:
+                        # Thay thế thành viên cuối (ưu tiên thấp nhất) bằng TS+
+                        ranked[-1] = ts_spare
+                        ranked = sorted(
+                            ranked,
+                            key=lambda s: (cls._title_rank(s), s.academic_rank_multiplier or 0),
+                            reverse=True,
+                        )
+                    else:
+                        warnings.append(
+                            f"Hội đồng {council_number}: Không tìm được Chủ tịch có học vị TS trở lên "
+                            f"(Chủ tịch hiện tại: {chair_candidate.user.get_full_name()} - "
+                            f"{chair_candidate.academic_title or 'không có học vị'})."
+                        )
 
                 council = DefenseCouncil.objects.create(
                     batch=batch,
@@ -509,27 +590,47 @@ class CouncilGeneratorEngine:
             for council in DefenseCouncil.objects.filter(id__in=new_council_ids).prefetch_related(
                 "members__supervisor"
             ):
-                candidates = [m.supervisor for m in council.members.all() if m.supervisor]
+                council_members_list = list(council.members.all())
+                council_sup_ids = {m.supervisor_id for m in council_members_list if m.supervisor_id}
+                chair_sup_id = next(
+                    (m.supervisor_id for m in council_members_list if m.role == "CHAIR" and m.supervisor_id),
+                    None,
+                )
+                inside_candidates = [m.supervisor for m in council_members_list if m.supervisor]
                 council_projects = list(
                     GraduationProject.objects.filter(council=council)
                     .select_related("student__user", "supervisor__user")
                 )
 
                 for proj in council_projects:
-                    valid = [s for s in candidates if s.id != proj.supervisor_id]
-                    if not valid:
+                    gvhd_id = proj.supervisor_id
+
+                    # 1. Ưu tiên GVPB ngoài hội đồng (không phải GVHD)
+                    outside = [
+                        s for s in supervisors
+                        if s.id not in council_sup_ids and s.id != gvhd_id
+                    ]
+                    outside.sort(key=lambda s: reviewer_load.get(s.id, 0))
+
+                    # 2. Fallback: trong hội đồng (không phải GVHD, ưu tiên không phải Chủ tịch)
+                    inside = [s for s in inside_candidates if s.id != gvhd_id]
+                    inside.sort(key=lambda s: (1 if s.id == chair_sup_id else 0, reviewer_load.get(s.id, 0)))
+
+                    if outside:
+                        chosen = outside[0]
+                    elif inside:
+                        chosen = inside[0]
+                    else:
                         conflicts.append({
                             "project_id": proj.id,
                             "student_name": proj.student.user.get_full_name(),
                             "registration_no": proj.student.registration_no,
                             "reason": (
-                                f"Không có GVPB hợp lệ trong {council.council_name} "
-                                "(GVHD là thành viên HĐ)."
+                                f"Không tìm được GVPB hợp lệ cho đề tài trong {council.council_name} "
+                                "(tất cả GV có thể là GVHD hoặc không có GV)."
                             ),
                         })
                         continue
-                    valid.sort(key=lambda s: reviewer_load.get(s.id, 0))
-                    chosen = valid[0]
                     reviewer_load[chosen.id] = reviewer_load.get(chosen.id, 0) + 1
                     proj.reviewer = chosen
                     proj.save(update_fields=["reviewer"])
@@ -565,4 +666,5 @@ class CouncilGeneratorEngine:
             "skipped_ineligible_count": skipped_ineligible_count,
             "total_batch_projects": total_batch_projects,
             "conflicts": conflicts,
+            "warnings": warnings,
         }

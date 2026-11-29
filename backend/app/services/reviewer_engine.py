@@ -30,7 +30,7 @@ class ReviewerAndCouncilAllocationEngine:
         eligible_q = (
             Q(is_eligible_for_defense=True)
             | Q(supervisor_defense_confirmed=True)
-            | Q(status__in=["DEFENSE_READY", "DEFENDING", "PASSED", "FAILED"])
+            | Q(status="DEFENSE_READY")
         )
         all_batch_qs = (
             GraduationProject.objects.filter(batch=batch, student__isnull=False)

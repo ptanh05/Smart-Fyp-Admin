@@ -122,6 +122,13 @@ const NAV_ITEMS: NavItem[] = [
     group: 'workflow',
   },
   {
+    to: '/appeals',
+    icon: '📩',
+    label: 'Phúc Khảo / Bảo Vệ Lại',
+    roles: ['admin', 'academic_staff'],
+    group: 'workflow',
+  },
+  {
     to: '/security',
     icon: '🛡️',
     label: 'Trung Tâm Bảo Mật',

@@ -27,6 +27,7 @@ const RubricManagementPage = lazy(() => import('./pages/RubricManagement/RubricM
 const ThesisArchivePage = lazy(() => import('./pages/ThesisArchive/ThesisArchivePage').then(m => ({ default: m.ThesisArchivePage })));
 const DataRetentionPage = lazy(() => import('./pages/DataRetention/DataRetentionPage').then(m => ({ default: m.DataRetentionPage })));
 const FeatureAuditLogsPage = lazy(() => import('./pages/FeatureAuditLogs/FeatureAuditLogsPage').then(m => ({ default: m.FeatureAuditLogsPage })));
+const AppealsPage = lazy(() => import('./pages/Appeals/AppealsPage').then(m => ({ default: m.AppealsPage })));
 
 const AdminLoadingFallback: React.FC = () => (
   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh', gap: '12px' }}>
@@ -313,6 +314,17 @@ export const App: React.FC = () => {
                 <ProtectedAdminRoute>
                   <RoleRoute allow={['admin']}>
                     <FeatureAuditLogsPage />
+                  </RoleRoute>
+                </ProtectedAdminRoute>
+              }
+            />
+
+            <Route
+              path="/appeals"
+              element={
+                <ProtectedAdminRoute>
+                  <RoleRoute allow={['admin', 'academic_staff']}>
+                    <AppealsPage />
                   </RoleRoute>
                 </ProtectedAdminRoute>
               }

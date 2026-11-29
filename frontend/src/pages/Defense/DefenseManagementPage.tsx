@@ -110,6 +110,12 @@ export const DefenseManagementPage: React.FC = () => {
   const [creatingDeferral, setCreatingDeferral] = useState<boolean>(false);
   const [councilSignatures, setCouncilSignatures] = useState<any>(null);
 
+  // Score History Drawer
+  const [showScoreHistory, setShowScoreHistory] = useState(false);
+  const [scoreHistoryProject, setScoreHistoryProject] = useState<ProjectAdmin | null>(null);
+  const [scoreHistoryLogs, setScoreHistoryLogs] = useState<any[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
   const selectedBatch = batches.find((b) => b.id === selectedBatchId) || null;
   const selectedCouncil = selectedCouncilId
     ? councils.find((c) => String(c.id) === String(selectedCouncilId)) || null
@@ -404,6 +410,21 @@ export const DefenseManagementPage: React.FC = () => {
     }
   };
 
+  const handleOpenScoreHistory = async (proj: ProjectAdmin) => {
+    setScoreHistoryProject(proj);
+    setShowScoreHistory(true);
+    setScoreHistoryLogs([]);
+    setLoadingHistory(true);
+    try {
+      const res = await apiClient.get(`/admin/projects/${proj.id}/score-history/`);
+      setScoreHistoryLogs(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      setScoreHistoryLogs([]);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
   const handleCreateDeferral = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!deferProjectId || !deferReason.trim() || creatingDeferral) return;
@@ -676,6 +697,7 @@ export const DefenseManagementPage: React.FC = () => {
                       <th className="utc-cell-center">Điểm Chữ</th>
                       <th className="utc-cell-center">Ký Biên Bản</th>
                       <th>Kết Luận</th>
+                      <th className="utc-cell-center">Lịch Sử</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -725,6 +747,15 @@ export const DefenseManagementPage: React.FC = () => {
                             ) : (
                               <span className="utc-badge-pending">Chờ chấm</span>
                             )}
+                          </td>
+                          <td className="utc-cell-center">
+                            <button
+                              onClick={() => handleOpenScoreHistory(proj)}
+                              style={{ padding: '3px 10px', fontSize: 12, borderRadius: 4, border: '1px solid #94a3b8', background: '#f8fafc', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                              title="Xem lịch sử điểm / nhật ký thay đổi"
+                            >
+                              📋 LS Điểm
+                            </button>
                           </td>
                         </tr>
                       );
@@ -967,6 +998,95 @@ export const DefenseManagementPage: React.FC = () => {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: SCORE HISTORY VIEWER */}
+        {showScoreHistory && scoreHistoryProject && (
+          <div style={{
+            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)',
+            zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}>
+            <div style={{
+              background: '#fff', borderRadius: 12, padding: 28,
+              maxWidth: 680, width: '95%', maxHeight: '80vh', display: 'flex', flexDirection: 'column',
+              boxShadow: '0 8px 32px rgba(0,0,0,0.18)',
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#1e293b' }}>
+                    📋 Lịch Sử Điểm
+                  </h3>
+                  <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
+                    {scoreHistoryProject.student_reg_no} — {formatFullName(scoreHistoryProject.student_name)}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowScoreHistory(false)}
+                  style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: '#64748b', lineHeight: 1 }}
+                >
+                  ✕
+                </button>
+              </div>
+              <div style={{ overflowY: 'auto', flex: 1 }}>
+                {loadingHistory ? (
+                  <p style={{ color: '#64748b', textAlign: 'center', padding: 24 }}>Đang tải...</p>
+                ) : scoreHistoryLogs.length === 0 ? (
+                  <p style={{ color: '#94a3b8', textAlign: 'center', padding: 24 }}>Chưa có nhật ký điểm nào.</p>
+                ) : (
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                    <thead>
+                      <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0' }}>
+                        <th style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Thời gian</th>
+                        <th style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Loại thay đổi</th>
+                        <th style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Điểm cũ</th>
+                        <th style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Điểm mới</th>
+                        <th style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Người thực hiện</th>
+                        <th style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Lý do</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {scoreHistoryLogs.map((log: any, idx: number) => (
+                        <tr key={log.id ?? idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                          <td style={{ padding: '8px 10px', whiteSpace: 'nowrap', color: '#64748b' }}>
+                            {log.created_at ? new Date(log.created_at).toLocaleString('vi-VN') : '—'}
+                          </td>
+                          <td style={{ padding: '8px 10px' }}>
+                            <span style={{
+                              background: log.change_type === 'FINAL_GRADE' ? '#cce5ff' : log.change_type === 'COUNCIL_REOPEN' ? '#fff3cd' : '#e2e3e5',
+                              color: log.change_type === 'FINAL_GRADE' ? '#004085' : log.change_type === 'COUNCIL_REOPEN' ? '#856404' : '#495057',
+                              padding: '2px 8px', borderRadius: 20, fontSize: 11, fontWeight: 600,
+                            }}>
+                              {log.change_type || '—'}
+                            </span>
+                          </td>
+                          <td style={{ padding: '8px 10px', color: '#64748b' }}>
+                            {log.old_score !== null && log.old_score !== undefined ? log.old_score : '—'}
+                          </td>
+                          <td style={{ padding: '8px 10px', fontWeight: 600 }}>
+                            {log.new_score !== null && log.new_score !== undefined ? log.new_score : '—'}
+                          </td>
+                          <td style={{ padding: '8px 10px', color: '#475569' }}>
+                            {log.changed_by_name || log.changed_by || '—'}
+                          </td>
+                          <td style={{ padding: '8px 10px', color: '#64748b', maxWidth: 180 }}>
+                            <span title={log.reason}>{log.reason || '—'}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+                <button
+                  onClick={() => setShowScoreHistory(false)}
+                  style={{ padding: '8px 20px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontWeight: 600 }}
+                >
+                  Đóng
+                </button>
+              </div>
             </div>
           </div>
         )}

@@ -54,12 +54,12 @@ class DefenseSchedulerEngine:
             return {"success": False, "error": "Định dạng ngày bắt đầu (start_date) không hợp lệ. Vui lòng dùng YYYY-MM-DD."}
 
         councils = list(
-            DefenseCouncil.objects.filter(batch=batch)
+            DefenseCouncil.objects.filter(batch=batch, is_finalized=False)
             .prefetch_related("members")
             .order_by("council_number")
         )
         if not councils:
-            return {"success": False, "error": "Chưa có Hội đồng bảo vệ nào được thành lập trong đợt này."}
+            return {"success": False, "error": "Chưa có Hội đồng bảo vệ nào (chưa chốt) được thành lập trong đợt này."}
 
         # Tập thành viên của từng Hội đồng để kiểm tra trùng lịch
         council_member_keys = {}
@@ -98,7 +98,7 @@ class DefenseSchedulerEngine:
         eligible_q = (
             Q(is_eligible_for_defense=True)
             | Q(supervisor_defense_confirmed=True)
-            | Q(status__in=["DEFENSE_READY", "DEFENDING", "PASSED", "FAILED"])
+            | Q(status="DEFENSE_READY")
         )
 
         with transaction.atomic():
@@ -119,8 +119,14 @@ class DefenseSchedulerEngine:
                     council=None, reviewer=None
                 )
 
-            # Xóa các slot cũ trước khi xếp lại
-            DefenseScheduleSlot.objects.filter(council__batch=batch).delete()
+            # Xóa các slot cũ của HĐ chưa chốt, không xóa của HĐ đã chốt hoặc
+            # các đề tài đang trong tiến trình bảo vệ (DEFENDING/DEFENDED/PASSED/FAILED)
+            DefenseScheduleSlot.objects.filter(
+                council__batch=batch,
+                council__is_finalized=False,
+            ).exclude(
+                project__status__in=["DEFENDING", "DEFENDED", "PASSED", "FAILED"]
+            ).delete()
 
             for council in ordered_councils:
                 # Chỉ xếp lịch cho các đề tài ĐỦ ĐIỀU KIỆN BẢO VỆ trong hội đồng này (TUYỆT ĐỐI không fallback sang SV GĐ2/GĐ3)

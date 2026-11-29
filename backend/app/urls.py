@@ -64,6 +64,9 @@ from .views import (
     OutlineReviewListAPIView,
     OutlineReviewDetailAPIView,
     OutlineReviewAssignAPIView,
+    GradeAppealListAPIView,
+    GradeAppealDecideAPIView,
+    ProjectScoreHistoryAPIView,
 )
 
 from .views_auth_sso import AdminGoogleSSOLoginAPIView
@@ -276,4 +279,9 @@ urlpatterns = [
     # Security Center Enhancements (Sessions + Policies)
     path("admin/security-center/sessions/<int:pk>/revoke/", AdminSessionRevokeAPIView.as_view(), name="admin-security-session-revoke"),
     path("admin/security-center/policies/", AdminSecurityPolicyAPIView.as_view(), name="admin-security-policies"),
+
+    # GĐ6 Mở rộng: Phúc khảo / Bảo vệ lại & Lịch sử điểm
+    path("admin/appeals/", GradeAppealListAPIView.as_view(), name="admin-appeals-list"),
+    path("admin/appeals/<int:pk>/decide/", GradeAppealDecideAPIView.as_view(), name="admin-appeals-decide"),
+    path("admin/projects/<int:pk>/score-history/", ProjectScoreHistoryAPIView.as_view(), name="admin-projects-score-history"),
 ]

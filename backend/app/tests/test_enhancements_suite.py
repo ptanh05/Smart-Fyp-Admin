@@ -448,7 +448,7 @@ class ManualDefenseSlotAndSignaturesTests(EnhancementsBaseTestCase):
         self.council1.save(update_fields=["is_finalized"])
         reopen_res = self.client.post(
             f"/admin/councils/{self.council1.id}/reopen-and-notify/",
-            {"reopen": True, "notify": True},
+            {"reopen": True, "notify": True, "reason": "Điều chỉnh điểm kiểm thử"},
             format="json",
         )
         self.assertEqual(reopen_res.status_code, status.HTTP_200_OK)

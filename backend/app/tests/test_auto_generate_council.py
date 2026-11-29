@@ -193,11 +193,9 @@ class AutoGenerateCouncilTests(TestCase):
                 proj.supervisor_id,
                 "GVPB phải khác GVHD",
             )
-            # GVPB phải là thành viên của hội đồng đó
-            member_ids = {
-                m.supervisor_id for m in proj.council.members.all() if m.supervisor_id
-            }
-            self.assertIn(proj.reviewer_id, member_ids)
+            # GVPB có thể nằm ngoài hội đồng (ưu tiên) hoặc bên trong (fallback),
+            # nhưng GVPB luôn phải khác GVHD (đã kiểm tra ở trên)
+            self.assertIsNotNone(proj.reviewer_id, "Phải gán được GVPB")
 
     def test_generate_councils_via_api_endpoint(self):
         """API /admin/councils/auto-generate/ hoạt động với admin"""

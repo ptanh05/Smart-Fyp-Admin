@@ -104,6 +104,20 @@ export const CouncilsPage: React.FC = () => {
   const [savingSlot, setSavingSlot] = useState(false);
   const [reopeningCouncilId, setReopeningCouncilId] = useState<number | null>(null);
 
+  // Auto-Generate Confirmation Modal (requires typing "TẠO LẠI")
+  const [showAutoGenModal, setShowAutoGenModal] = useState(false);
+  const [autoGenConfirmPhrase, setAutoGenConfirmPhrase] = useState('');
+  const [autoGenError, setAutoGenError] = useState<string | null>(null);
+  const [autoGenWarnings, setAutoGenWarnings] = useState<string[]>([]);
+
+  // Reopen Council Modal (requires reason)
+  const [showReopenModal, setShowReopenModal] = useState(false);
+  const [reopenTargetCouncil, setReopenTargetCouncil] = useState<DefenseCouncil | null>(null);
+  const [reopenReason, setReopenReason] = useState('');
+
+  // Toast for eligibility skipped count
+  const [eligibilityToast, setEligibilityToast] = useState<string | null>(null);
+
   const fetchBatches = async () => {
     try {
       const res = await apiClient.get('/admin/batches/');
@@ -229,16 +243,24 @@ export const CouncilsPage: React.FC = () => {
     }
   };
 
+  const _showEligibilityToast = (data: any) => {
+    if (data?.skipped_count && data.skipped_count > 0) {
+      setEligibilityToast(`Đã bỏ qua ${data.skipped_count} sinh viên đang ở trạng thái DEFENDING/DEFENDED/PASSED/FAILED.`);
+      setTimeout(() => setEligibilityToast(null), 5000);
+    }
+  };
+
   const handleToggleProjectEligibility = async (proj: any, nextEligible: boolean) => {
     if (!proj?.id) return;
     try {
       setTogglingEligibilityId(proj.id);
-      await apiClient.patch(`/admin/projects/${proj.id}/defense-eligibility/`, {
+      const res = await apiClient.patch(`/admin/projects/${proj.id}/defense-eligibility/`, {
         is_eligible_for_defense: nextEligible,
       });
       if (!nextEligible) {
         setIsAllocationLocked(false);
       }
+      _showEligibilityToast(res.data);
       await fetchData();
     } catch (err: any) {
       alert('Lỗi cập nhật điều kiện bảo vệ: ' + (err.response?.data?.detail || err.message));
@@ -264,6 +286,7 @@ export const CouncilsPage: React.FC = () => {
         is_eligible_for_defense: true,
       });
       setIsAllocationLocked(false);
+      _showEligibilityToast(res.data);
       alert(res.data?.message || 'Đã xác nhận đủ điều kiện bảo vệ thành công!');
       await fetchData();
     } catch (err: any) {
@@ -329,18 +352,33 @@ export const CouncilsPage: React.FC = () => {
     }
   };
 
-  const handleReopenNotifyCouncil = async (council: DefenseCouncil) => {
-    const actionLabel = council.is_finalized
-      ? `Mở khóa ${council.council_name} và gửi thông báo cập nhật lịch/chấm điểm tới thành viên & sinh viên?`
-      : `Gửi thông báo nhắc lịch bảo vệ của ${council.council_name} tới thành viên Hội đồng & sinh viên?`;
-    if (!confirm(actionLabel)) return;
+  const handleOpenReopenModal = (council: DefenseCouncil) => {
+    setReopenTargetCouncil(council);
+    setReopenReason('');
+    setShowReopenModal(true);
+  };
+
+  const handleReopenNotifyCouncil = async () => {
+    if (!reopenTargetCouncil) return;
+    const council = reopenTargetCouncil;
+    const doReopen = Boolean(council.is_finalized);
+    if (doReopen && !reopenReason.trim()) {
+      alert('Vui lòng nhập lý do mở lại Hội đồng.');
+      return;
+    }
     try {
       setReopeningCouncilId(council.id);
       const res = await apiClient.post(`/admin/councils/${council.id}/reopen-and-notify/`, {
-        reopen: Boolean(council.is_finalized),
+        reopen: doReopen,
         notify: true,
+        reason: reopenReason.trim(),
       });
-      alert(res.data?.message || 'Đã xử lý & gửi thông báo Hội đồng!');
+      setShowReopenModal(false);
+      if (res.data?.notification_errors && res.data.notification_errors > 0) {
+        alert(`${res.data?.message || 'Đã xử lý!'} (Lỗi gửi ${res.data.notification_errors} thông báo.)`);
+      } else {
+        alert(res.data?.message || 'Đã xử lý & gửi thông báo Hội đồng!');
+      }
       await fetchData();
     } catch (err: any) {
       alert('Lỗi: ' + (err.response?.data?.detail || err.message));
@@ -400,16 +438,20 @@ export const CouncilsPage: React.FC = () => {
     }
   };
 
+  const handleOpenAutoGenModal = () => {
+    setAutoGenConfirmPhrase('');
+    setAutoGenError(null);
+    setAutoGenWarnings([]);
+    setShowAutoGenModal(true);
+  };
+
   const handleAutoGenerateCouncils = async () => {
     if (!selectedBatchId) return;
-    if (!confirm(
-      `Tự động sinh Hội đồng cho đợt này?\n\n` +
-      `Mỗi Hội đồng gồm 5 giảng viên: 1 Chủ tịch, 2 Thư ký, 2 Ủy viên.\n` +
-      `Hệ thống sẽ tự loại trừ GVHD của sinh viên khỏi hội đồng chấm đề tài đó ` +
-      `và tự gán Giảng viên phản biện (GVPB ≠ GVHD).\n\n` +
-      `Lưu ý: Các hội đồng cũ chưa chấm điểm sẽ bị thay thế.`
-    )) return;
-
+    if (autoGenConfirmPhrase.trim().toUpperCase() !== 'TẠO LẠI') {
+      setAutoGenError('Vui lòng nhập đúng cụm từ "TẠO LẠI" để xác nhận.');
+      return;
+    }
+    setAutoGenError(null);
     try {
       setGenerating(true);
       setGenerateResult(null);
@@ -418,13 +460,21 @@ export const CouncilsPage: React.FC = () => {
         projects_per_council: projectsPerCouncil,
       });
       setGenerateResult(res.data);
+      if (res.data?.warnings?.length) {
+        setAutoGenWarnings(res.data.warnings);
+      }
+      setShowAutoGenModal(false);
       setIsAllocationLocked(false);
       fetchData();
     } catch (err: any) {
-      setGenerateResult({
-        success: false,
-        error: err.response?.data?.detail || err.response?.data?.error || err.message,
-      });
+      const errData = err.response?.data;
+      const errMsg = errData?.detail || errData?.error || err.message;
+      if (err.response?.status === 409) {
+        setAutoGenError(`Lỗi xung đột (409): ${errMsg}`);
+      } else {
+        setGenerateResult({ success: false, error: errMsg });
+        setShowAutoGenModal(false);
+      }
     } finally {
       setGenerating(false);
     }
@@ -619,7 +669,7 @@ export const CouncilsPage: React.FC = () => {
 
           <div className="utc-council-actions">
             <button
-              onClick={handleAutoGenerateCouncils}
+              onClick={handleOpenAutoGenModal}
               disabled={generating || isAllocationLocked}
               className="utc-btn-generate"
               title={
@@ -860,6 +910,16 @@ export const CouncilsPage: React.FC = () => {
                     </ul>
                   </div>
                 )}
+
+                {/* Warnings from auto-generate (e.g. chair not TS+) */}
+                {generateResult.warnings && generateResult.warnings.length > 0 && (
+                  <div style={{ background: '#fff3cd', border: '1px solid #ffc107', borderRadius: 6, padding: 10, marginTop: 8 }}>
+                    <strong>⚠️ Cảnh báo ({generateResult.warnings.length}):</strong>
+                    <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+                      {generateResult.warnings.map((w: string, i: number) => <li key={i} style={{ fontSize: 13 }}>{w}</li>)}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
 
@@ -932,7 +992,7 @@ export const CouncilsPage: React.FC = () => {
                 </p>
                 <div className="utc-empty-actions">
                   <button
-                    onClick={handleAutoGenerateCouncils}
+                    onClick={handleOpenAutoGenModal}
                     disabled={generating}
                     className="utc-btn-generate"
                   >
@@ -968,7 +1028,7 @@ export const CouncilsPage: React.FC = () => {
                             <button
                               type="button"
                               disabled={reopeningCouncilId === council.id}
-                              onClick={() => handleReopenNotifyCouncil(council)}
+                              onClick={() => handleOpenReopenModal(council)}
                               className="utc-btn-card-tool"
                               title={council.is_finalized ? 'Mở khóa hội đồng & thông báo' : 'Gửi thông báo lịch bảo vệ tới thành viên & SV'}
                             >
@@ -1757,6 +1817,107 @@ export const CouncilsPage: React.FC = () => {
                 </div>
               </form>
             </div>
+          </div>
+        )}
+
+        {/* ===== Auto-Generate Confirmation Modal ===== */}
+        {showAutoGenModal && (
+          <div className="utc-modal-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div className="utc-modal" style={{ background: '#fff', borderRadius: 12, padding: 28, maxWidth: 480, width: '90%', boxShadow: '0 8px 32px rgba(0,0,0,0.18)' }}>
+              <h3 style={{ margin: '0 0 12px', color: '#d9534f' }}>⚠️ Xác nhận Sinh lại Hội đồng</h3>
+              <p style={{ marginBottom: 8, fontSize: 14 }}>
+                Thao tác này sẽ <strong>XÓA toàn bộ Hội đồng chưa chốt</strong> của đợt và tạo lại từ đầu.
+                Hội đồng đã chốt điểm (<em>is_finalized = true</em>) sẽ được giữ lại.
+              </p>
+              <p style={{ marginBottom: 16, fontSize: 14, color: '#856404', background: '#fff3cd', padding: 10, borderRadius: 6 }}>
+                Hệ thống sẽ từ chối nếu bất kỳ Hội đồng chưa chốt nào đã có điểm chấm, chữ ký biên bản,
+                hoặc sinh viên đang ở trạng thái DEFENDING / DEFENDED / PASSED / FAILED.
+              </p>
+              <label style={{ display: 'block', marginBottom: 6, fontWeight: 600 }}>
+                Nhập <code style={{ background: '#f5f5f5', padding: '2px 6px', borderRadius: 4 }}>TẠO LẠI</code> để xác nhận:
+              </label>
+              <input
+                type="text"
+                className="utc-input"
+                value={autoGenConfirmPhrase}
+                onChange={(e) => setAutoGenConfirmPhrase(e.target.value)}
+                placeholder="TẠO LẠI"
+                style={{ marginBottom: 8, width: '100%', boxSizing: 'border-box' }}
+              />
+              {autoGenError && (
+                <p style={{ color: '#d9534f', marginBottom: 8, fontSize: 13 }}>{autoGenError}</p>
+              )}
+              {autoGenWarnings.length > 0 && (
+                <div style={{ background: '#fff3cd', border: '1px solid #ffc107', borderRadius: 6, padding: 10, marginBottom: 8 }}>
+                  <strong>Cảnh báo:</strong>
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+                    {autoGenWarnings.map((w, i) => <li key={i} style={{ fontSize: 13 }}>{w}</li>)}
+                  </ul>
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 16 }}>
+                <button className="utc-btn-cancel" onClick={() => setShowAutoGenModal(false)} disabled={generating}>Hủy</button>
+                <button
+                  className="utc-btn-generate"
+                  onClick={handleAutoGenerateCouncils}
+                  disabled={generating}
+                >
+                  {generating ? <><span className="m-spinner" aria-hidden="true" /> Đang sinh...</> : '⚡ Xác nhận Sinh Hội đồng'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===== Reopen Council Modal (requires reason) ===== */}
+        {showReopenModal && reopenTargetCouncil && (
+          <div className="utc-modal-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div className="utc-modal" style={{ background: '#fff', borderRadius: 12, padding: 28, maxWidth: 480, width: '90%', boxShadow: '0 8px 32px rgba(0,0,0,0.18)' }}>
+              <h3 style={{ margin: '0 0 12px' }}>
+                {reopenTargetCouncil.is_finalized ? '🔓 Mở khóa & Thông báo Hội đồng' : '🔔 Nhắc lịch Hội đồng'}
+              </h3>
+              <p style={{ marginBottom: 12, fontSize: 14 }}>
+                {reopenTargetCouncil.is_finalized
+                  ? `Mở lại ${reopenTargetCouncil.council_name} để điều chỉnh điểm / ghi biên bản.`
+                  : `Gửi thông báo lịch bảo vệ của ${reopenTargetCouncil.council_name} tới thành viên & sinh viên.`}
+              </p>
+              {reopenTargetCouncil.is_finalized && (
+                <>
+                  <label style={{ display: 'block', marginBottom: 6, fontWeight: 600 }}>
+                    Lý do mở lại <span style={{ color: '#d9534f' }}>*</span>:
+                  </label>
+                  <textarea
+                    className="utc-input"
+                    value={reopenReason}
+                    onChange={(e) => setReopenReason(e.target.value)}
+                    rows={3}
+                    placeholder="Nhập lý do mở lại Hội đồng (bắt buộc)"
+                    style={{ width: '100%', boxSizing: 'border-box', marginBottom: 12, resize: 'vertical' }}
+                  />
+                </>
+              )}
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+                <button className="utc-btn-cancel" onClick={() => setShowReopenModal(false)} disabled={reopeningCouncilId !== null}>Hủy</button>
+                <button
+                  className="utc-btn-primary"
+                  onClick={handleReopenNotifyCouncil}
+                  disabled={reopeningCouncilId !== null}
+                >
+                  {reopeningCouncilId !== null ? <><span className="m-spinner" aria-hidden="true" /> Đang xử lý...</> : (reopenTargetCouncil.is_finalized ? '🔓 Mở khóa & Gửi' : '🔔 Gửi thông báo')}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===== Eligibility Skip Toast ===== */}
+        {eligibilityToast && (
+          <div style={{
+            position: 'fixed', bottom: 24, right: 24, background: '#ffc107', color: '#333',
+            padding: '12px 20px', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,0.15)',
+            zIndex: 10000, maxWidth: 360, fontSize: 14, fontWeight: 500,
+          }}>
+            ⚠️ {eligibilityToast}
           </div>
         )}
       </div>

@@ -28,6 +28,8 @@ from .models import (
     AuditLog,
     AcademicBatch,
     CourseClass,
+    CouncilLiveScore,
+    DefenseMinutesSignature,
     Department,
     Student,
     Supervisor,
@@ -39,10 +41,12 @@ from .models import (
     GraduationProject,
     DefenseCouncil,
     CouncilMember,
-    CouncilLiveScore,
     DefenseScheduleSlot,
     FinalGradeSummary,
-    EvaluationPolicy
+    EvaluationPolicy,
+    GradeAppeal,
+    Notification,
+    ScoreChangeLog,
 )
 from .permissions import (
     IsAdminUserRole,
@@ -2077,15 +2081,26 @@ class ProjectDefenseEligibilityToggleAPIView(APIView):
                 return Response({"detail": "Cần cung cấp project id hoặc batch_id."}, status=status.HTTP_400_BAD_REQUEST)
             projects = list(qs)
 
+        _ACTIVE_STATUSES = {"DEFENDING", "DEFENDED", "PASSED", "FAILED"}
         updated_count = 0
+        skipped = []
         with transaction.atomic():
             for p in projects:
+                # Skip projects already in an active/completed defense state
+                if p.status in _ACTIVE_STATUSES:
+                    skipped.append({
+                        "id": p.id,
+                        "student_name": (p.student.user.get_full_name()
+                                         if (p.student and p.student.user) else str(p.id)),
+                        "status": p.status,
+                    })
+                    continue
                 if is_eligible:
                     p.is_eligible_for_defense = True
                     p.supervisor_defense_confirmed = True
                     if p.final_academic_eligibility == "PENDING":
                         p.final_academic_eligibility = "ELIGIBLE"
-                    if p.status not in ("DEFENSE_READY", "DEFENDING", "PASSED", "FAILED"):
+                    if p.status not in ("DEFENSE_READY",):
                         p.status = "DEFENSE_READY"
                     p.save(update_fields=[
                         "is_eligible_for_defense",
@@ -2116,6 +2131,8 @@ class ProjectDefenseEligibilityToggleAPIView(APIView):
             {
                 "success": True,
                 "updated_count": updated_count,
+                "skipped_count": len(skipped),
+                "skipped": skipped,
                 "is_eligible_for_defense": is_eligible,
                 "message": (
                     f"Đã xác nhận đủ điều kiện bảo vệ (GĐ6) cho {updated_count} sinh viên."
@@ -2177,7 +2194,13 @@ class AutoGenerateCouncilAPIView(APIView):
             user=request.user,
         )
 
-        return Response(res, status=status.HTTP_200_OK if res.get("success") else status.HTTP_400_BAD_REQUEST)
+        if res.get("success"):
+            resp_status = status.HTTP_200_OK
+        elif res.get("conflict"):
+            resp_status = status.HTTP_409_CONFLICT
+        else:
+            resp_status = status.HTTP_400_BAD_REQUEST
+        return Response(res, status=resp_status)
 
 
 class GraduationProjectsAdminListAPIView(APIView):
@@ -3113,6 +3136,24 @@ class AutoDefenseScheduleAPIView(APIView):
         if not batch_id:
             return Response({"detail": "batch_id is required."}, status=status.HTTP_400_BAD_REQUEST)
 
+        # --- Guard: đợt phải có ít nhất 1 Hội đồng và mỗi Hội đồng phải có ít nhất 1 đề tài ---
+        batch_councils = list(DefenseCouncil.objects.filter(batch_id=batch_id, is_finalized=False))
+        if not batch_councils:
+            return Response(
+                {"detail": "Chưa có Hội đồng bảo vệ nào trong đợt. Vui lòng thành lập Hội đồng (phân bổ) trước khi xếp lịch."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        empty_councils = [
+            c for c in batch_councils
+            if not GraduationProject.objects.filter(council=c).exists()
+        ]
+        if empty_councils:
+            names = ", ".join(c.council_name for c in empty_councils)
+            return Response(
+                {"detail": f"Một số Hội đồng chưa được phân bổ đề tài: {names}. Vui lòng chạy phân bổ (Bước 40) trước khi xếp lịch."},
+                status=status.HTTP_409_CONFLICT,
+            )
+
         res = DefenseSchedulerEngine.schedule_defense_for_batch(
             batch_id=batch_id,
             slot_duration_minutes=slot_duration,
@@ -3239,12 +3280,37 @@ class FinalizeCouncilScoresAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # --- Check CHAIR membership (hard block) ---
+        chairs = [m for m in council_members if m.role == "CHAIR"]
+        if not chairs:
+            return Response(
+                {"error": f"Không thể chốt điểm {council.council_name}: Hội đồng chưa có Chủ tịch (vai trò CHAIR)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # --- Warning: chair should be TS+ ---
+        finalize_warnings = []
+        from .services.council_generator import CouncilGeneratorEngine as _CGE
+        chair_sup = chairs[0].supervisor
+        if chair_sup and _CGE._title_rank(chair_sup) < 3:
+            finalize_warnings.append(
+                f"Chủ tịch Hội đồng ({chair_sup.user.get_full_name()} - {chair_sup.academic_title or 'không có học vị'}) "
+                "chưa đạt học vị TS trở lên theo quy định UTC."
+            )
+
         policy = EvaluationPolicy.objects.filter(batch=council.batch).first()
 
         with transaction.atomic():
             for proj in non_deferred_projects:
                 sup_score, rev_score, council_avg = project_score_cache[proj.id]
+                old_summary_snap = {
+                    "council_avg": None,
+                    "final_score_10": None,
+                    "status": proj.status,
+                }
                 summary, _ = FinalGradeSummary.objects.get_or_create(project=proj)
+                old_summary_snap["council_avg"] = summary.council_avg_score
+                old_summary_snap["final_score_10"] = summary.final_score_10
                 summary.supervisor_score = sup_score
                 summary.reviewer_score = rev_score
                 summary.council_avg_score = council_avg
@@ -3252,8 +3318,33 @@ class FinalizeCouncilScoresAPIView(APIView):
                 summary.is_finalized = True
                 summary.save(update_fields=["is_finalized"])
 
+                # Promote DEFENDED → PASSED/FAILED based on is_passed
+                new_proj_status = proj.status
+                if proj.status in ("DEFENDED", "DEFENSE_READY"):
+                    new_proj_status = "PASSED" if summary.is_passed else "FAILED"
+                    proj.status = new_proj_status
+                    proj.save(update_fields=["status"])
+
+                ScoreChangeLog.record(
+                    "FINAL_GRADE",
+                    project=proj,
+                    council=council,
+                    changed_by=request.user,
+                    old=old_summary_snap,
+                    new={
+                        "council_avg": council_avg,
+                        "final_score_10": summary.final_score_10,
+                        "final_letter_grade": summary.final_letter_grade,
+                        "is_passed": summary.is_passed,
+                        "status": new_proj_status,
+                    },
+                    reason="Chốt điểm Hội đồng",
+                )
+
             council.is_finalized = True
-            council.save(update_fields=["is_finalized"])
+            council.locked_at = timezone.now()
+            council.locked_by = request.user
+            council.save(update_fields=["is_finalized", "locked_at", "locked_by"])
 
             AuditLog.objects.create(
                 user=request.user,
@@ -3261,7 +3352,10 @@ class FinalizeCouncilScoresAPIView(APIView):
                 description=f"Hội đồng {council.council_name} đã xác nhận chốt toàn bộ điểm bảo vệ."
             )
 
-        return Response({"message": f"Đã chốt điểm thành công cho {council.council_name}."}, status=status.HTTP_200_OK)
+        resp = {"message": f"Đã chốt điểm thành công cho {council.council_name}."}
+        if finalize_warnings:
+            resp["warnings"] = finalize_warnings
+        return Response(resp, status=status.HTTP_200_OK)
 
 
 class CloseBatchAPIView(APIView):
@@ -3670,5 +3764,189 @@ class AdminSeedDataAPIView(APIView):
                 "error": f"Lỗi khi nạp dữ liệu mẫu: {str(ex)}"
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+
+# ==============================================================================
+# GĐ6 MỞ RỘNG: PHÚC KHẢO / BẢO VỆ LẠI & LỊCH SỬ ĐIỂM
+# ==============================================================================
+
+class GradeAppealListAPIView(APIView):
+    """Danh sách đơn phúc khảo / bảo vệ lại (GET appeals/?status=&batch_id=)"""
+    permission_classes = [IsAuthenticated, IsAdminUserRole]
+
+    def get(self, request):
+        qs = GradeAppeal.objects.select_related(
+            "project__student__user",
+            "project__council",
+            "requested_by",
+            "decided_by",
+        ).order_by("-created_at")
+
+        status_filter = request.query_params.get("status")
+        batch_id = request.query_params.get("batch_id")
+        if status_filter:
+            qs = qs.filter(status=status_filter)
+        if batch_id:
+            qs = qs.filter(project__batch_id=batch_id)
+
+        data = []
+        for appeal in qs:
+            proj = appeal.project
+            student = proj.student if proj else None
+            student_user = student.user if student else None
+            data.append({
+                "id": appeal.id,
+                "appeal_type": appeal.appeal_type,
+                "appeal_type_label": appeal.get_appeal_type_display(),
+                "status": appeal.status,
+                "status_label": appeal.get_status_display(),
+                "reason": appeal.reason,
+                "decision_note": appeal.decision_note,
+                "created_at": appeal.created_at.isoformat() if appeal.created_at else None,
+                "decided_at": appeal.decided_at.isoformat() if appeal.decided_at else None,
+                "student_name": student_user.get_full_name() if student_user else "",
+                "student_mssv": student.registration_no if student else "",
+                "project_id": proj.id if proj else None,
+                "project_title": proj.topic_title_vi if proj else "",
+                "council_name": proj.council.council_name if (proj and proj.council) else "",
+                "decided_by_name": appeal.decided_by.get_full_name() if appeal.decided_by else "",
+            })
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class GradeAppealDecideAPIView(APIView):
+    """Admin quyết định đơn phúc khảo / bảo vệ lại (POST appeals/<id>/decide/)"""
+    permission_classes = [IsAuthenticated, IsAdminUserRole]
+
+    def post(self, request, pk):
+        appeal = get_object_or_404(GradeAppeal.objects.select_related("project__council", "project__student__user"), pk=pk)
+
+        if appeal.status != "PENDING":
+            return Response(
+                {"detail": "Đơn này đã được xử lý (không còn ở trạng thái PENDING)."},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        decision = request.data.get("decision", "").strip().upper()
+        note = (request.data.get("note") or "").strip()
+        if decision not in ("APPROVED", "REJECTED"):
+            return Response(
+                {"detail": "decision phải là APPROVED hoặc REJECTED."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        proj = appeal.project
+        with transaction.atomic():
+            appeal.status = decision
+            appeal.decision_note = note
+            appeal.decided_by = request.user
+            appeal.decided_at = timezone.now()
+            appeal.save(update_fields=["status", "decision_note", "decided_by", "decided_at"])
+
+            if decision == "APPROVED" and appeal.appeal_type == "RE_DEFENSE":
+                # Snapshot điểm cũ trước khi reset
+                live_scores = list(CouncilLiveScore.objects.filter(project=proj).select_related("member__user"))
+                score_snapshot = [
+                    {
+                        "member": s.member.user.get_full_name() if (s.member and s.member.user) else str(s.member_id),
+                        "total_score": s.total_score,
+                    }
+                    for s in live_scores
+                ]
+                summary = None
+                try:
+                    summary = proj.final_grade_summary
+                except Exception:
+                    pass
+                old_snap = {
+                    "council_avg": summary.council_avg_score if summary else None,
+                    "final_score_10": summary.final_score_10 if summary else None,
+                    "status": proj.status,
+                    "member_scores": score_snapshot,
+                }
+                ScoreChangeLog.record(
+                    "RE_DEFENSE",
+                    project=proj,
+                    council=proj.council,
+                    changed_by=request.user,
+                    old=old_snap,
+                    new=None,
+                    reason=f"Chấp thuận đơn bảo vệ lại #{appeal.id}: {note}",
+                )
+
+                # Xóa điểm hội đồng và chữ ký biên bản
+                CouncilLiveScore.objects.filter(project=proj).delete()
+                DefenseMinutesSignature.objects.filter(project=proj).delete()
+
+                # Reset FinalGradeSummary council_avg
+                if summary:
+                    summary.council_avg_score = None
+                    summary.final_score_10 = None
+                    summary.final_score_4 = None
+                    summary.final_letter_grade = None
+                    summary.classification = None
+                    summary.is_passed = False
+                    summary.is_finalized = False
+                    summary.save(update_fields=[
+                        "council_avg_score", "final_score_10", "final_score_4",
+                        "final_letter_grade", "classification", "is_passed", "is_finalized",
+                    ])
+
+                # Reset project status
+                proj.status = "DEFENSE_READY"
+                proj.defense_started_at = None
+                proj.defense_ended_at = None
+                proj.defense_outcome = ""
+                proj.save(update_fields=["status", "defense_started_at", "defense_ended_at", "defense_outcome"])
+
+            # Thông báo cho sinh viên
+            if proj and proj.student and proj.student.user_id:
+                type_label = "Phúc khảo điểm" if appeal.appeal_type == "REVIEW" else "Bảo vệ lại"
+                decision_label = "chấp thuận" if decision == "APPROVED" else "từ chối"
+                try:
+                    Notification.objects.create(
+                        user_id=proj.student.user_id,
+                        title=f"[{type_label}] Kết quả xử lý đơn #{appeal.id}",
+                        message=(
+                            f"Đơn {type_label} của bạn đã được {decision_label}. "
+                            f"{('Ghi chú: ' + note) if note else ''}"
+                        ).strip(),
+                        notification_type="general",
+                        action_url="/student/dashboard?tab=utc_graduation&subtab=grade",
+                    )
+                except Exception:
+                    pass
+
+        return Response(
+            {
+                "success": True,
+                "appeal_id": appeal.id,
+                "status": appeal.status,
+                "message": f"Đơn #{appeal.id} đã được {'chấp thuận' if decision == 'APPROVED' else 'từ chối'}.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ProjectScoreHistoryAPIView(APIView):
+    """Lịch sử thay đổi điểm của một đề tài (GET projects/<id>/score-history/)"""
+    permission_classes = [IsAuthenticated, IsAdminUserRole]
+
+    def get(self, request, pk):
+        proj = get_object_or_404(GraduationProject, pk=pk)
+        logs = ScoreChangeLog.objects.filter(project=proj).select_related("changed_by", "member__user").order_by("-created_at")
+        data = [
+            {
+                "id": log.id,
+                "change_type": log.change_type,
+                "change_type_label": log.get_change_type_display(),
+                "old_value": log.old_value,
+                "new_value": log.new_value,
+                "reason": log.reason,
+                "changed_by_name": log.changed_by.get_full_name() if log.changed_by else "",
+                "created_at": log.created_at.isoformat() if log.created_at else None,
+            }
+            for log in logs
+        ]
+        return Response(data, status=status.HTTP_200_OK)
 
 

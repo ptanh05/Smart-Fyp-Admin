@@ -28,10 +28,12 @@ from .models import (
     DefenseCouncil,
     DefenseMinutesSignature,
     DefenseScheduleSlot,
+    FinalGradeSummary,
     GraduationProject,
     InternshipInfo,
     Notification,
     ProjectTopicArea,
+    ScoreChangeLog,
     SecurityPolicy,
     Student,
     StudentPreference,
@@ -818,13 +820,21 @@ class CouncilReopenAndNotifyAPIView(APIView):
     permission_classes = [IsAuthenticated, IsAdminUserRole]
 
     def post(self, request, pk):
+        import json as _json
         council = get_object_or_404(DefenseCouncil.objects.select_related("batch"), pk=pk)
         do_reopen = request.data.get("reopen", council.is_finalized)
         do_notify = request.data.get("notify", True)
+        reason = (request.data.get("reason") or "").strip()
         if isinstance(do_reopen, str):
             do_reopen = do_reopen.lower() in ("true", "1", "yes")
         if isinstance(do_notify, str):
             do_notify = do_notify.lower() in ("true", "1", "yes")
+
+        if do_reopen and not reason:
+            return Response(
+                {"detail": "Vui lòng cung cấp lý do mở lại Hội đồng (trường reason không được để trống)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         if do_reopen and council.batch and council.batch.is_closed:
             return Response(
@@ -834,11 +844,37 @@ class CouncilReopenAndNotifyAPIView(APIView):
 
         reopened = False
         if do_reopen and council.is_finalized:
+            # --- Snapshot điểm hiện tại của tất cả đề tài trong hội đồng trước khi mở lại ---
+            projects_in_council = list(
+                council.projects.select_related("final_grade_summary", "student__user").all()
+            )
+            for proj in projects_in_council:
+                summary = getattr(proj, "final_grade_summary", None)
+                old_snapshot = {
+                    "project_id": proj.id,
+                    "student": proj.student.user.get_full_name() if (proj.student and proj.student.user) else str(proj.id),
+                    "council_avg": summary.council_avg_score if summary else None,
+                    "final_score_10": summary.final_score_10 if summary else None,
+                    "status": proj.status,
+                }
+                ScoreChangeLog.record(
+                    "COUNCIL_REOPEN",
+                    project=proj,
+                    council=council,
+                    changed_by=request.user,
+                    old=old_snapshot,
+                    new=None,
+                    reason=reason,
+                )
+
             council.is_finalized = False
-            council.save(update_fields=["is_finalized"])
+            council.locked_at = None
+            council.locked_by = None
+            council.save(update_fields=["is_finalized", "locked_at", "locked_by"])
             reopened = True
 
         notified_count = 0
+        notification_errors = 0
         if do_notify:
             member_uids = [m.user_id for m in council.members.all() if m.user_id]
             proj_student_uids = [
@@ -877,15 +913,15 @@ class CouncilReopenAndNotifyAPIView(APIView):
                 if notifs:
                     Notification.objects.bulk_create(notifs)
                     notified_count = len(notifs)
-            except Exception:
-                pass
+            except Exception as exc:
+                notification_errors = len(notifs)
 
         AuditLog.objects.create(
             user=request.user,
             action_type="evaluation_update",
             description=(
                 f"Khoa xử lý {council.council_name}: reopened={reopened}, "
-                f"notified_count={notified_count}."
+                f"notified_count={notified_count}, notification_errors={notification_errors}."
             ),
         )
         return Response(
@@ -895,6 +931,7 @@ class CouncilReopenAndNotifyAPIView(APIView):
                 "is_finalized": council.is_finalized,
                 "reopened": reopened,
                 "notified_count": notified_count,
+                "notification_errors": notification_errors,
                 "message": (
                     f"Đã mở khóa {council.council_name} & gửi {notified_count} thông báo."
                     if reopened
