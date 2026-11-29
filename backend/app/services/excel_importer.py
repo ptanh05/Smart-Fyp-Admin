@@ -1603,7 +1603,9 @@ class ExcelImportService:
                     # Nếu GVHD đã duyệt đủ điều kiện và học vụ đạt -> Sẵn sàng bảo vệ
                     if proj.supervisor_defense_confirmed or proj.is_eligible_for_defense:
                         proj.is_eligible_for_defense = True
-                        proj.status = "DEFENSE_READY"
+                        # Không kéo đồ án đã/đang bảo vệ lùi về DEFENSE_READY
+                        if proj.status not in ("DEFENDING", "DEFENDED", "PASSED", "FAILED"):
+                            proj.status = "DEFENSE_READY"
                 else:
                     ineligible_count += 1
                     proj.final_academic_eligibility = "INELIGIBLE"

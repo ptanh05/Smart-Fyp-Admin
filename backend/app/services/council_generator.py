@@ -487,7 +487,7 @@ class CouncilGeneratorEngine:
                     if not proj.is_eligible_for_defense:
                         proj.is_eligible_for_defense = True
                         update_fields.append("is_eligible_for_defense")
-                    if proj.status not in ("DEFENSE_READY", "DEFENDING", "PASSED", "FAILED"):
+                    if proj.status not in ("DEFENSE_READY", "DEFENDING", "DEFENDED", "PASSED", "FAILED"):
                         proj.status = "DEFENSE_READY"
                         update_fields.append("status")
                     proj.save(update_fields=update_fields)

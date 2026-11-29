@@ -189,7 +189,7 @@ class DefenseSchedulerEngine:
                     if not proj.is_eligible_for_defense:
                         proj.is_eligible_for_defense = True
                         proj_updates.append("is_eligible_for_defense")
-                    if proj.status not in ("DEFENSE_READY", "DEFENDING", "PASSED", "FAILED"):
+                    if proj.status not in ("DEFENSE_READY", "DEFENDING", "DEFENDED", "PASSED", "FAILED"):
                         proj.status = "DEFENSE_READY"
                         proj_updates.append("status")
                     if proj_updates:
