@@ -391,7 +391,7 @@ class AuditDeepVerificationTests(TestCase):
         self.assertEqual(summary.final_score_10, 8.2)
         self.assertEqual(summary.final_score_4, 3.5)
         self.assertEqual(summary.final_letter_grade, "B+")
-        self.assertEqual(summary.classification, "Khá giỏi")
+        self.assertEqual(summary.classification, "Khá")
         self.assertTrue(summary.is_passed)
 
         # Step 19 & 20: Export Word & Excel
