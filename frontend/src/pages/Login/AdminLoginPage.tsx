@@ -110,52 +110,50 @@ export const AdminLoginPage: React.FC = () => {
           <p style={{ color: '#64748b', fontSize: '0.9rem' }}>Quản trị hệ thống Đồ án Tốt nghiệp & Giáo vụ Khoa CNTT</p>
         </div>
 
-        {/* Quick Demo Fill Box (Dev / Demo only) */}
-        {enableDemoAuth && (
-          <div className="admin-demo-box">
-            <div className="admin-demo-title">
-              <span>⚡ ĐIỀN MẪU TEST NHANH</span>
-              <span className="admin-demo-hint">Click 1 chạm để tự điền</span>
-            </div>
-            <div className="admin-demo-buttons">
-              <button
-                type="button"
-                className="admin-demo-chip primary"
-                onClick={() => handleFillDemo('admin')}
-                title="Điền tài khoản demo: admin"
-              >
-                🔑 Điền: <strong>admin</strong>
-              </button>
-              <button
-                type="button"
-                className="admin-demo-chip"
-                onClick={() => handleFillDemo('giao_vu', false, 'Giaovu@123456')}
-                style={{ background: '#f0fdf4', borderColor: '#86efac', color: '#166534' }}
-                title="Điền tài khoản demo: giao_vu"
-              >
-                💼 Điền: <strong>giao_vu</strong>
-              </button>
-              <button
-                type="button"
-                className="admin-demo-chip instant"
-                onClick={() => handleFillDemo('giao_vu', true, 'Giaovu@123456')}
-                style={{ background: '#16a34a' }}
-                title="Tự điền và Đăng nhập ngay lập tức với quyền Giáo vụ"
-              >
-                🚀 <strong>Giáo vụ (1-Click)</strong>
-              </button>
-              <button
-                type="button"
-                className="admin-demo-chip instant"
-                onClick={() => handleFillDemo('admin', true)}
-                title="Tự điền và Đăng nhập ngay lập tức vào Admin Dashboard"
-              >
-                ⚡ <strong>Admin (1-Click)</strong>
-              </button>
-            </div>
-            {filledMsg && <div className="admin-demo-success">{filledMsg}</div>}
+        {/* Quick Demo Fill Box */}
+        <div className="admin-demo-box">
+          <div className="admin-demo-title">
+            <span>⚡ ĐIỀN MẪU TEST NHANH</span>
+            <span className="admin-demo-hint">Click 1 chạm để tự điền</span>
           </div>
-        )}
+          <div className="admin-demo-buttons">
+            <button
+              type="button"
+              className="admin-demo-chip primary"
+              onClick={() => handleFillDemo('admin')}
+              title="Điền username: admin | Mật khẩu: Admin@123456"
+            >
+              🔑 Điền: <strong>admin</strong>
+            </button>
+            <button
+              type="button"
+              className="admin-demo-chip"
+              onClick={() => handleFillDemo('giao_vu', false, 'Giaovu@123456')}
+              style={{ background: '#f0fdf4', borderColor: '#86efac', color: '#166534' }}
+              title="Điền tài khoản Giáo vụ: giao_vu | Mật khẩu: Giaovu@123456"
+            >
+              💼 Điền: <strong>giao_vu</strong>
+            </button>
+            <button
+              type="button"
+              className="admin-demo-chip instant"
+              onClick={() => handleFillDemo('giao_vu', true, 'Giaovu@123456')}
+              style={{ background: '#16a34a' }}
+              title="Tự điền và Đăng nhập ngay lập tức với quyền Giáo vụ"
+            >
+              🚀 <strong>Giáo vụ (1-Click)</strong>
+            </button>
+            <button
+              type="button"
+              className="admin-demo-chip instant"
+              onClick={() => handleFillDemo('admin', true)}
+              title="Tự điền và Đăng nhập ngay lập tức vào Admin Dashboard"
+            >
+              ⚡ <strong>Admin (1-Click)</strong>
+            </button>
+          </div>
+          {filledMsg && <div className="admin-demo-success">{filledMsg}</div>}
+        </div>
 
         {error && <div className="utc-error-alert" style={{ marginBottom: '1rem', color: '#b91c1c', background: '#fee2e2', padding: '0.75rem', borderRadius: 8 }}>{error}</div>}
 
