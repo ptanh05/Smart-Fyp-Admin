@@ -115,7 +115,7 @@ def _evaluate_student_unfinished_at_stage(project, stage_number, approved_draft_
         if init_elig == "INELIGIBLE" and not is_forced:
             return True, "Quá hạn Giai đoạn 4: Không đủ điều kiện làm đồ án và chưa được Khoa đặc cách."
         proj_status = getattr(project, "status", "") or ""
-        if proj_status not in {"IN_PROGRESS", "DEFENSE_READY", "DEFENDING", "DEFENDED", "PASSED", "FAILED"}:
+        if proj_status not in {"IN_PROGRESS", "DEFENSE_READY", "WAITING", "DEFENDING", "DEFENDED", "PASSED", "FAILED"}:
             if project.id not in approved_draft_project_ids:
                 return True, "Quá hạn Giai đoạn 4: Chưa có bản nháp báo cáo được GVHD duyệt."
         return False, ""
@@ -128,7 +128,7 @@ def _evaluate_student_unfinished_at_stage(project, stage_number, approved_draft_
             achieved < 6
             and not getattr(project, "is_eligible_for_defense", False)
             and not getattr(project, "supervisor_defense_confirmed", False)
-            and proj_status not in {"DEFENSE_READY", "DEFENDING", "DEFENDED", "PASSED", "FAILED"}
+            and proj_status not in {"DEFENSE_READY", "WAITING", "DEFENDING", "DEFENDED", "PASSED", "FAILED"}
         ):
             return True, "Quá hạn Giai đoạn 5: Chưa được GVHD xác nhận đủ điều kiện bảo vệ."
         return False, ""
@@ -139,7 +139,7 @@ def _evaluate_student_unfinished_at_stage(project, stage_number, approved_draft_
 def _invalidate_enforcement_caches():
     for key in (
         "admin_academic_batches_list",
-        "admin_dashboard_user_summary",
+        "admin_users_summary_cache",
         "admin_security_metrics_cache",
     ):
         try:
@@ -153,7 +153,9 @@ def enforce_batch_stage_deadlines(batch, actor_user=None, now=None, max_stage=No
     Quét và (nếu dry_run=False) loại các sinh viên chưa hoàn thành ở các GĐ2–GĐ5
     đã quá hạn mốc thời gian của đợt `batch`.
     """
-    from app.models import AuditLog, GraduationProject, Notification, Student
+    from app.models import (
+        AuditLog, DefenseScheduleSlot, GraduationProject, Notification, Student, SupervisorQuota,
+    )
 
     if now is None:
         now = timezone.now()
@@ -245,6 +247,7 @@ def enforce_batch_stage_deadlines(batch, actor_user=None, now=None, max_stage=No
     removed_payload = []
     notifications_to_create = []
     sup_notified = set()
+    affected_quota_keys = set()
 
     with transaction.atomic():
         for item in matched:
@@ -259,10 +262,25 @@ def enforce_batch_stage_deadlines(batch, actor_user=None, now=None, max_stage=No
                 st.save(update_fields=["academic_batch"])
 
             if proj is not None:
+                if proj.supervisor_id and proj.batch_id:
+                    affected_quota_keys.add((proj.supervisor_id, proj.batch_id))
                 proj.status = "DISQUALIFIED"
                 proj.initial_eligibility = "DISQUALIFIED"
                 proj.ineligibility_reason = reason
-                proj.save(update_fields=["status", "initial_eligibility", "ineligibility_reason"])
+                proj.is_eligible_for_defense = False
+                proj.council = None
+                proj.reviewer = None
+                proj.save(
+                    update_fields=[
+                        "status",
+                        "initial_eligibility",
+                        "ineligibility_reason",
+                        "is_eligible_for_defense",
+                        "council",
+                        "reviewer",
+                    ]
+                )
+                DefenseScheduleSlot.objects.filter(project=proj).delete()
 
                 if proj.supervisor_id and proj.supervisor and proj.supervisor.user_id:
                     key = (proj.supervisor.user_id, st.id, ms.stage_number)
@@ -296,6 +314,16 @@ def enforce_batch_stage_deadlines(batch, actor_user=None, now=None, max_stage=No
                 )
 
             removed_payload.append(info)
+
+        for sup_id, b_id in affected_quota_keys:
+            active_count = (
+                GraduationProject.objects.filter(batch_id=b_id, supervisor_id=sup_id, student__isnull=False)
+                .exclude(status__in=["DISQUALIFIED", "DEFERRED"])
+                .count()
+            )
+            SupervisorQuota.objects.filter(supervisor_id=sup_id, batch_id=b_id).update(
+                current_assigned=active_count
+            )
 
         if notifications_to_create:
             Notification.objects.bulk_create(notifications_to_create)

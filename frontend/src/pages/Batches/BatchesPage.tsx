@@ -1,11 +1,48 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  AlertTriangle,
+  Archive,
+  Building2,
+  CalendarClock,
+  Check,
+  Download,
+  Eye,
+  FileSpreadsheet,
+  GraduationCap,
+  Lock,
+  Mail,
+  Pencil,
+  Phone,
+  Plus,
+  RefreshCw,
+  Rocket,
+  RotateCcw,
+  Save,
+  School,
+  Search,
+  Settings,
+  Trash2,
+  Unlock,
+  Upload,
+  UserPlus,
+  Users,
+  X,
+  Zap,
+} from 'lucide-react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
 import SelectedBatchProgress from '../../components/SelectedBatchProgress';
 import QuotaRow from './QuotaRow';
 import { formatDepartmentName } from '../../utils/nameHelper';
+import { validatePhoneNumber } from '../../utils/validation';
+import {
+  confirmDialog,
+  getBlobErrorMessage,
+  getErrorMessage,
+  notify,
+} from '../../utils/notify';
+import { useModalEscape } from '../../hooks/useModalEscape';
 import './BatchesPage.css';
-import '../../components/common/Modal.css';
 
 interface AcademicBatch {
   id: number;
@@ -93,7 +130,7 @@ const getBatchStageInfo = (stage: string) => {
     case 'PHASE_2_LOCKED':
       return { step: 2, label: 'GĐ 2: Phân công GVHD', color: '#0369a1', bg: '#e0f2fe', border: '#bae6fd' };
     case 'PHASE_3_TOPIC':
-      return { step: 3, label: 'GĐ 3: Duyệt đề cương', color: '#4338ca', bg: '#e0e7ff', border: '#c7d2fe' };
+      return { step: 3, label: 'GĐ 3: Duyệt đề tài & Đề cương', color: '#4338ca', bg: '#e0e7ff', border: '#c7d2fe' };
     case 'PHASE_4_ELIGIBILITY':
     case 'PHASE_4_WEEKLY':
       return { step: 4, label: 'GĐ 4: Bản nháp & Xét điều kiện', color: '#6d28d9', bg: '#ede9fe', border: '#ddd6fe' };
@@ -170,18 +207,12 @@ export const BatchesPage: React.FC = () => {
   const [showSupervisorPicker, setShowSupervisorPicker] = useState(false);
   const [selectedSupervisorIds, setSelectedSupervisorIds] = useState<number[]>([]);
   const [savingSupervisors, setSavingSupervisors] = useState(false);
-
-  // Toast Notification State
-  const [toast, setToast] = useState<{ show: boolean; type: 'success' | 'error' | 'info'; message: string } | null>(null);
-  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
-    setToast({ show: true, type, message });
-    setTimeout(() => {
-      setToast(null);
-    }, 4000);
-  };
+  const [supervisorPickerSearch, setSupervisorPickerSearch] = useState('');
+  const [supervisorPickerDept, setSupervisorPickerDept] = useState<string>('ALL');
 
   // New batch form
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [creatingBatch, setCreatingBatch] = useState(false);
   const [newBatchCode, setNewBatchCode] = useState('');
   const [newBatchName, setNewBatchName] = useState('');
   const [newProgramType, setNewProgramType] = useState<'BACHELOR' | 'ENGINEER' | 'BOTH'>('BACHELOR');
@@ -242,21 +273,18 @@ export const BatchesPage: React.FC = () => {
     return undefined;
   };
 
-  const validatePhone = (val: string): string | undefined => {
-    const trimmed = val.trim();
-    if (!trimmed) return undefined;
-    if (!/^0\d{9}$/.test(trimmed)) return 'Số điện thoại phải gồm 10 chữ số (bắt đầu bằng 0)';
-    return undefined;
-  };
+  const validatePhone = (val: string): string | undefined => validatePhoneNumber(val, false);
 
   // New Department Modal
   const [showDeptModal, setShowDeptModal] = useState(false);
+  const [savingDept, setSavingDept] = useState(false);
   const [deptCode, setDeptCode] = useState('');
   const [deptName, setDeptName] = useState('');
   const [deptDesc, setDeptDesc] = useState('');
 
   // Edit Department Modal
   const [editingDept, setEditingDept] = useState<Department | null>(null);
+  const [savingEditDept, setSavingEditDept] = useState(false);
   const [editDeptCode, setEditDeptCode] = useState('');
   const [editDeptName, setEditDeptName] = useState('');
   const [editDeptDesc, setEditDeptDesc] = useState('');
@@ -275,6 +303,7 @@ export const BatchesPage: React.FC = () => {
 
   // Edit Supervisor Modal
   const [editingSupervisor, setEditingSupervisor] = useState<SupervisorItem | null>(null);
+  const [savingSupervisor, setSavingSupervisor] = useState(false);
   const [supTitle, setSupTitle] = useState('');
   const [supDeptId, setSupDeptId] = useState<number | ''>('');
   const [supMultiplier, setSupMultiplier] = useState(1.0);
@@ -407,22 +436,25 @@ export const BatchesPage: React.FC = () => {
           general_cntt_quota: quota.general_cntt_quota,
         },
       ]);
-      showToast(`✓ Đã cập nhật quota của ${quota.supervisor_name || 'giảng viên'}: ${maxTotal} SV`, 'success');
-      fetchQuotas(selectedBatchId!);
+      notify.success(`Đã cập nhật quota của ${quota.supervisor_name || 'giảng viên'}: ${maxTotal} SV`);
+      await fetchQuotas(selectedBatchId!);
     } catch (err: any) {
-      showToast('❌ Lỗi cập nhật quota: ' + (err.response?.data?.detail || err.message), 'error');
+      notify.error(`Lỗi cập nhật quota: ${getErrorMessage(err)}`);
+      throw err;
     }
   };
 
   const openSupervisorPicker = () => {
     setSelectedSupervisorIds(quotas.map((quota) => Number(quota.supervisor)));
+    setSupervisorPickerSearch('');
+    setSupervisorPickerDept('ALL');
     setShowSupervisorPicker(true);
   };
 
   const handleSaveBatchSupervisors = async () => {
     if (!selectedBatchId) return;
     if (selectedSupervisorIds.length === 0) {
-      showToast('Vui lòng chọn ít nhất một giảng viên tham gia đợt.', 'error');
+      notify.warning('Vui lòng chọn ít nhất một giảng viên tham gia đợt.');
       return;
     }
     try {
@@ -431,11 +463,12 @@ export const BatchesPage: React.FC = () => {
         batch_id: selectedBatchId,
         supervisor_ids: selectedSupervisorIds,
       });
-      setQuotas(Array.isArray(res.data) ? res.data : []);
+      const list = Array.isArray(res.data) ? res.data : (res.data?.results || []);
+      setQuotas(list);
       setShowSupervisorPicker(false);
-      showToast(`✓ Đã cập nhật ${selectedSupervisorIds.length} giảng viên tham gia đợt.`, 'success');
+      notify.success(`Đã cập nhật ${selectedSupervisorIds.length} giảng viên tham gia đợt.`);
     } catch (err: any) {
-      showToast('❌ Không thể cập nhật giảng viên: ' + (err.response?.data?.detail || err.message), 'error');
+      notify.error(`Không thể cập nhật giảng viên: ${getErrorMessage(err)}`);
     } finally {
       setSavingSupervisors(false);
     }
@@ -453,18 +486,23 @@ export const BatchesPage: React.FC = () => {
   const handleEnforceDeadlines = async () => {
     if (!selectedBatchId || !deadlinePreview || deadlinePreview.candidate_count === 0) return;
     if (currBatch?.is_closed || currBatch?.current_stage === 'COMPLETED') {
-      showToast('❌ Đợt đã kết thúc. Không thể loại sinh viên khi đợt đang đóng.', 'error');
+      notify.error('Đợt đã kết thúc. Không thể loại sinh viên khi đợt đang đóng.');
       return;
     }
-    const ok = confirm(
-      `Xác nhận loại ${deadlinePreview.candidate_count} sinh viên chưa hoàn thành các giai đoạn quá hạn ra khỏi đợt ${currBatch?.batch_code}? Hành động này sẽ gỡ sinh viên khỏi đợt, đánh dấu Bị loại (DISQUALIFIED) và gửi thông báo.`
+    const ok = await confirmDialog(
+      `Xác nhận loại ${deadlinePreview.candidate_count} sinh viên chưa hoàn thành các giai đoạn quá hạn ra khỏi đợt ${currBatch?.batch_code}? Hành động này sẽ gỡ sinh viên khỏi đợt, đánh dấu Bị loại (DISQUALIFIED) và gửi thông báo.`,
+      {
+        title: 'Loại sinh viên quá hạn giai đoạn',
+        confirmText: `Loại ${deadlinePreview.candidate_count} sinh viên`,
+        danger: true,
+      }
     );
     if (!ok) return;
     try {
       setEnforcingDeadlines(true);
       const res = await apiClient.post(`/admin/batches/${selectedBatchId}/enforce-deadlines/`, {});
       const removed = res.data?.removed_count ?? 0;
-      showToast(`✓ Đã loại ${removed} sinh viên quá hạn khỏi đợt ${currBatch?.batch_code}.`, 'success');
+      notify.success(`Đã loại ${removed} sinh viên quá hạn khỏi đợt ${currBatch?.batch_code}.`);
       setShowDeadlineCandidates(false);
       await Promise.all([
         fetchBatches(),
@@ -474,7 +512,7 @@ export const BatchesPage: React.FC = () => {
       ]);
       setMilestoneVersion((v) => v + 1);
     } catch (err: any) {
-      showToast(`❌ Lỗi xử lý quá hạn: ${err.response?.data?.detail || err.message}`, 'error');
+      notify.error(`Lỗi xử lý quá hạn: ${getErrorMessage(err)}`);
     } finally {
       setEnforcingDeadlines(false);
     }
@@ -506,11 +544,11 @@ export const BatchesPage: React.FC = () => {
     e.preventDefault();
     if (!selectedBatchId || !msName.trim()) return;
     if (currBatch?.is_closed || currBatch?.current_stage === 'COMPLETED') {
-      showToast('❌ Đợt đã kết thúc. Không thể thay đổi mốc thời gian khi đợt đang đóng.', 'error');
+      notify.error('Đợt đã kết thúc. Không thể thay đổi mốc thời gian khi đợt đang đóng.');
       return;
     }
     if (msStart && msEnd && msEnd < msStart) {
-      showToast('❌ Hạn chót không được nhỏ hơn ngày bắt đầu.', 'error');
+      notify.error('Hạn chót không được nhỏ hơn ngày bắt đầu.');
       return;
     }
     try {
@@ -524,17 +562,16 @@ export const BatchesPage: React.FC = () => {
       };
       if (editingMilestoneId) {
         await apiClient.patch(`/admin/milestones/${editingMilestoneId}/`, payload);
-        showToast('✓ Đã cập nhật mốc thời gian thành công!', 'success');
+        notify.success('Đã cập nhật mốc thời gian thành công!');
       } else {
         await apiClient.post(`/admin/batches/${selectedBatchId}/milestones/`, payload);
-        showToast('✓ Đã thêm mốc thời gian mới thành công!', 'success');
+        notify.success('Đã thêm mốc thời gian mới thành công!');
       }
       resetMilestoneForm();
       await fetchMilestones(selectedBatchId);
       setMilestoneVersion((v) => v + 1);
     } catch (err: any) {
-      const msg = err.response?.data?.end_date?.[0] || err.response?.data?.stage_number?.[0] || err.response?.data?.detail || err.message || 'Lỗi lưu mốc thời gian';
-      showToast(`❌ ${msg}`, 'error');
+      notify.error(getErrorMessage(err, 'Lỗi lưu mốc thời gian'));
     } finally {
       setMsSaving(false);
     }
@@ -543,40 +580,53 @@ export const BatchesPage: React.FC = () => {
   const handleDeleteMilestone = async (milestoneId: number) => {
     if (!selectedBatchId) return;
     if (currBatch?.is_closed || currBatch?.current_stage === 'COMPLETED') {
-      showToast('❌ Đợt đã kết thúc. Không thể xóa mốc thời gian khi đợt đang đóng.', 'error');
+      notify.error('Đợt đã kết thúc. Không thể xóa mốc thời gian khi đợt đang đóng.');
       return;
     }
-    if (!confirm('Bạn có chắc chắn muốn xóa mốc thời gian này?')) return;
+    const ok = await confirmDialog('Bạn có chắc chắn muốn xóa mốc thời gian này?', {
+      title: 'Xóa mốc thời gian',
+      confirmText: 'Xóa mốc',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await apiClient.delete(`/admin/milestones/${milestoneId}/`);
-      showToast('✓ Đã xóa mốc thời gian.', 'success');
+      notify.success('Đã xóa mốc thời gian.');
       await fetchMilestones(selectedBatchId);
       setMilestoneVersion((v) => v + 1);
     } catch (err: any) {
-      showToast(`❌ Lỗi xóa mốc: ${err.response?.data?.detail || err.message}`, 'error');
+      notify.error(`Lỗi xóa mốc: ${getErrorMessage(err)}`);
     }
   };
 
   const handleSeedDefaultMilestones = async () => {
     if (!selectedBatchId) return;
     if (currBatch?.is_closed || currBatch?.current_stage === 'COMPLETED') {
-      showToast('❌ Đợt đã kết thúc. Không thể khởi tạo mốc thời gian khi đợt đang đóng.', 'error');
+      notify.error('Đợt đã kết thúc. Không thể khởi tạo mốc thời gian khi đợt đang đóng.');
       return;
     }
     const hasExisting = milestones.length > 0;
-    if (hasExisting && !confirm('Đợt đã có mốc thời gian. Bạn có muốn thay thế bằng bộ 6 mốc chuẩn UTC mặc định?')) {
-      return;
+    if (hasExisting) {
+      const ok = await confirmDialog(
+        'Đợt đã có mốc thời gian. Bạn có muốn thay thế bằng bộ 6 mốc chuẩn UTC mặc định?',
+        {
+          title: 'Đặt lại mốc thời gian chuẩn UTC',
+          confirmText: 'Thay thế 6 mốc',
+          variant: 'warning',
+        }
+      );
+      if (!ok) return;
     }
     try {
       setMsSaving(true);
       await apiClient.post(`/admin/batches/${selectedBatchId}/milestones/seed-default/`, {
         replace: hasExisting,
       });
-      showToast('✓ Đã khởi tạo 6 mốc thời gian chuẩn UTC!', 'success');
+      notify.success('Đã khởi tạo 6 mốc thời gian chuẩn UTC!');
       await fetchMilestones(selectedBatchId);
       setMilestoneVersion((v) => v + 1);
     } catch (err: any) {
-      showToast(`❌ ${err.response?.data?.detail || err.message}`, 'error');
+      notify.error(getErrorMessage(err));
     } finally {
       setMsSaving(false);
     }
@@ -611,26 +661,27 @@ export const BatchesPage: React.FC = () => {
     e.preventDefault();
     if (!newBatchCode || !newBatchName) return;
     if (!newStartDate || !newEndDate) {
-      showToast('❌ Vui lòng chọn đầy đủ ngày bắt đầu và ngày kết thúc dự kiến.', 'error');
+      notify.error('Vui lòng chọn đầy đủ ngày bắt đầu và ngày kết thúc dự kiến.');
       return;
     }
     if (newStartDate < todayDateInput()) {
-      showToast('❌ Ngày bắt đầu không được nằm trong quá khứ.', 'error');
+      notify.error('Ngày bắt đầu không được nằm trong quá khứ.');
       return;
     }
     if (newEndDate < addDaysToDateInput(newStartDate, 50)) {
-      showToast('❌ Ngày kết thúc phải cách ngày bắt đầu ít nhất 50 ngày.', 'error');
+      notify.error('Ngày kết thúc phải cách ngày bắt đầu ít nhất 50 ngày.');
       return;
     }
 
     try {
+      setCreatingBatch(true);
       await apiClient.post('/admin/batches/', {
-        batch_code: newBatchCode,
-        batch_name: newBatchName,
+        batch_code: newBatchCode.trim(),
+        batch_name: newBatchName.trim(),
         program_type: newProgramType,
         start_date: newStartDate || null,
         end_date: newEndDate || null,
-        is_active: true
+        is_active: true,
       });
       setShowCreateModal(false);
       setNewBatchCode('');
@@ -638,15 +689,12 @@ export const BatchesPage: React.FC = () => {
       setNewProgramType('BACHELOR');
       setNewStartDate('');
       setNewEndDate('');
-      showToast('✓ Tạo đợt đồ án tốt nghiệp mới thành công!', 'success');
-      fetchBatches();
+      notify.success('Tạo đợt đồ án tốt nghiệp mới thành công!');
+      await fetchBatches();
     } catch (err: any) {
-      const msg = err.response?.data?.start_date?.[0]
-        || err.response?.data?.end_date?.[0]
-        || err.response?.data?.detail
-        || err.message
-        || 'Lỗi tạo đợt đồ án';
-      showToast(`❌ ${msg}`, 'error');
+      notify.error(getErrorMessage(err, 'Lỗi tạo đợt đồ án'));
+    } finally {
+      setCreatingBatch(false);
     }
   };
 
@@ -663,6 +711,16 @@ export const BatchesPage: React.FC = () => {
   const handleSaveEditBatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingBatch) return;
+    if (editStartDate && editEndDate) {
+      if (editEndDate < editStartDate) {
+        notify.error('Ngày kết thúc không được nhỏ hơn ngày bắt đầu.');
+        return;
+      }
+      if (editEndDate < addDaysToDateInput(editStartDate, 50)) {
+        notify.error('Ngày kết thúc phải cách ngày bắt đầu ít nhất 50 ngày.');
+        return;
+      }
+    }
     try {
       setEditBatchSaving(true);
       await apiClient.patch(`/admin/batches/${editingBatch.id}/`, {
@@ -673,10 +731,10 @@ export const BatchesPage: React.FC = () => {
         end_date: editEndDate || null,
       });
       setEditingBatch(null);
-      showToast('✓ Đã cập nhật thông tin đợt đồ án!', 'success');
+      notify.success('Đã cập nhật thông tin đợt đồ án!');
       await fetchBatches();
     } catch (err: any) {
-      showToast(`❌ ${err.response?.data?.detail || err.message || 'Lỗi cập nhật đợt'}`, 'error');
+      notify.error(getErrorMessage(err, 'Lỗi cập nhật đợt'));
     } finally {
       setEditBatchSaving(false);
     }
@@ -688,14 +746,22 @@ export const BatchesPage: React.FC = () => {
     const msg = hasData
       ? `Đợt ${batch.batch_code} đang có ${batch.student_count} sinh viên và ${batch.project_count} đồ án. Bạn có chắc muốn XÓA VĨNH VIỄN đợt này không?`
       : `Bạn có chắc muốn xóa đợt trống "${batch.batch_name}" (${batch.batch_code})?`;
-    if (!confirm(msg)) return;
+    const ok = await confirmDialog(msg, {
+      title: 'Xóa đợt đồ án',
+      confirmText: 'Xóa đợt',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await apiClient.delete(`/admin/batches/${batch.id}/${hasData ? '?force=true' : ''}`);
-      if (selectedBatchId === batch.id) setSelectedBatchId(null);
-      showToast(`✓ Đã xóa đợt ${batch.batch_code}.`, 'success');
+      if (selectedBatchId === batch.id) {
+        setSelectedBatchId(null);
+        setShowBatchConfigModal(false);
+      }
+      notify.success(`Đã xóa đợt ${batch.batch_code}.`);
       await fetchBatches();
     } catch (err: any) {
-      showToast(`❌ ${err.response?.data?.detail || err.message || 'Không thể xóa đợt'}`, 'error');
+      notify.error(getErrorMessage(err, 'Không thể xóa đợt'));
     }
   };
 
@@ -724,9 +790,9 @@ export const BatchesPage: React.FC = () => {
       });
       setImportResult(res.data);
       if (res.data?.success) {
-        showToast(`✓ Import sinh viên thành công! (${res.data.created || 0} mới, ${res.data.updated || 0} cập nhật)`, 'success');
+        notify.success(`Import sinh viên thành công! (${res.data.created || 0} mới, ${res.data.updated || 0} cập nhật)`);
       } else {
-        showToast(res.data?.detail || 'Import hoàn tất với một số cảnh báo.', 'info');
+        notify.info(res.data?.detail || 'Import hoàn tất với một số cảnh báo.');
       }
       fetchBatches();
       fetchStudents(selectedBatchId);
@@ -742,10 +808,10 @@ export const BatchesPage: React.FC = () => {
         } else if (err.message === 'Network Error' || !err.response) {
           msg = 'Không thể kết nối đến máy chủ backend (lỗi mạng hoặc quá thời gian xử lý file). Vui lòng thử lại.';
         } else {
-          msg = err.message || 'Lỗi xử lý file Excel sinh viên';
+          msg = getErrorMessage(err, 'Lỗi xử lý file Excel sinh viên');
         }
       }
-      showToast(`❌ ${msg}`, 'error');
+      notify.error(msg);
     } finally {
       setImporting(false);
     }
@@ -754,7 +820,7 @@ export const BatchesPage: React.FC = () => {
   // Tải file danh sách sinh viên MẪU (dùng để test chức năng Import)
   const handleDownloadSampleRoster = async () => {
     try {
-      showToast('Đang tải file danh sách sinh viên mẫu...', 'info');
+      notify.info('Đang tải file danh sách sinh viên mẫu...');
       const res = await apiClient.get('/admin/students/sample-roster/', {
         responseType: 'blob',
       });
@@ -768,22 +834,22 @@ export const BatchesPage: React.FC = () => {
       document.body.appendChild(a);
       a.click();
       a.remove();
-      window.URL.revokeObjectURL(url);
-      showToast('✓ Đã tải file danh sách sinh viên mẫu (216 SV, 9 lớp)!', 'success');
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+      notify.success('Đã tải file danh sách sinh viên mẫu (216 SV, 9 lớp)!');
     } catch (err: any) {
-      showToast('❌ Lỗi tải file mẫu: ' + (err.message || 'Không thể tải file'), 'error');
+      notify.error(`Lỗi tải file mẫu: ${await getBlobErrorMessage(err, 'Không thể tải file')}`);
     }
   };
 
   // Export Students in the exact format of Import Excel
   const handleExportStudents = async () => {
     if (!selectedBatchId) {
-      showToast('Vui lòng chọn một đợt đồ án để xuất danh sách sinh viên!', 'info');
+      notify.info('Vui lòng chọn một đợt đồ án để xuất danh sách sinh viên!');
       return;
     }
-    const currBatch = batches.find((b) => b.id === selectedBatchId);
+    const targetBatch = batches.find((b) => b.id === selectedBatchId);
     try {
-      showToast('Đang kết xuất file Excel sinh viên chuẩn định dạng import...', 'info');
+      notify.info('Đang kết xuất file Excel sinh viên chuẩn định dạng import...');
       const res = await apiClient.get(`/admin/students/export-excel/?batch_id=${selectedBatchId}`, {
         responseType: 'blob',
       });
@@ -793,29 +859,36 @@ export const BatchesPage: React.FC = () => {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Danh_Sach_Sinh_Vien_Dot_${currBatch?.batch_code || selectedBatchId}.xlsx`;
+      a.download = `Danh_Sach_Sinh_Vien_Dot_${targetBatch?.batch_code || selectedBatchId}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      window.URL.revokeObjectURL(url);
-      showToast('✓ Đã xuất file Excel sinh viên thành công!', 'success');
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+      notify.success('Đã xuất file Excel sinh viên thành công!');
     } catch (err: any) {
-      showToast('❌ Lỗi xuất file Excel: ' + (err.message || 'Không thể tải file'), 'error');
+      notify.error(`Lỗi xuất file Excel: ${await getBlobErrorMessage(err, 'Không thể tải file')}`);
     }
   };
 
   // Delete Empty Course Class Handler
   const handleDeleteClass = async (classId: number, classCode: string) => {
-    if (!window.confirm(`Bạn có chắc chắn muốn xóa lớp học phần "${classCode}"?`)) {
+    if (currBatch?.is_closed || currBatch?.current_stage === 'COMPLETED') {
+      notify.warning('Đợt đã kết thúc, không thể xóa lớp học phần.');
       return;
     }
+    const ok = await confirmDialog(`Bạn có chắc chắn muốn xóa lớp học phần "${classCode}"?`, {
+      title: 'Xóa lớp học phần',
+      confirmText: 'Xóa lớp',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await apiClient.delete(`/admin/classes/${classId}/`);
-      showToast(`✓ Đã xóa lớp học phần "${classCode}" thành công!`, 'success');
+      notify.success(`Đã xóa lớp học phần "${classCode}" thành công!`);
       await fetchBatches();
     } catch (err: any) {
       console.error('Lỗi khi xóa lớp học phần:', err);
-      showToast('❌ ' + (err.response?.data?.detail || 'Không thể xóa lớp học phần này.'), 'error');
+      notify.error(getErrorMessage(err, 'Không thể xóa lớp học phần này.'));
     }
   };
 
@@ -837,18 +910,18 @@ export const BatchesPage: React.FC = () => {
     setAddTouched({ mssv: true, fullName: true, email: true, phone: true });
 
     if (mssvErr || nameErr || emailErr || phoneErr) {
-      showToast(mssvErr || nameErr || emailErr || phoneErr || 'Vui lòng kiểm tra lại thông tin nhập!', 'error');
+      notify.error(mssvErr || nameErr || emailErr || phoneErr || 'Vui lòng kiểm tra lại thông tin nhập!');
       return;
     }
     if (!selectedBatchId) {
-      showToast('Vui lòng chọn một đợt đồ án trước khi thêm sinh viên!', 'error');
+      notify.error('Vui lòng chọn một đợt đồ án trước khi thêm sinh viên!');
       return;
     }
 
     setAddLoading(true);
     setAddError(null);
 
-    const parts = addFullName.trim().split(' ');
+    const parts = addFullName.trim().split(/\s+/);
     const firstName = parts.length > 1 ? parts.pop()! : parts[0];
     const lastName = parts.join(' ');
 
@@ -882,21 +955,15 @@ export const BatchesPage: React.FC = () => {
       setAddClassName('');
       setAddEmail('');
       setAddPhone('');
-      showToast(`✓ Đã thêm sinh viên ${addMssv.trim()} - ${addFullName.trim()} thành công!`, 'success');
-      // Refetch table data
+      setAddErrors({});
+      setAddTouched({});
+      notify.success(`Đã thêm sinh viên ${addMssv.trim()} - ${addFullName.trim()} thành công!`);
       fetchBatches();
       fetchStudents(selectedBatchId);
     } catch (err: any) {
-      const errData = err.response?.data;
-      const errMsg =
-        errData?.username?.[0] ||
-        errData?.registration_no?.[0] ||
-        errData?.email?.[0] ||
-        errData?.detail ||
-        err.message ||
-        'Không thể thêm sinh viên';
+      const errMsg = getErrorMessage(err, 'Không thể thêm sinh viên');
       setAddError(errMsg);
-      showToast(`❌ Thêm sinh viên thất bại: ${errMsg}`, 'error');
+      notify.error(`Thêm sinh viên thất bại: ${errMsg}`);
     } finally {
       setAddLoading(false);
     }
@@ -904,21 +971,24 @@ export const BatchesPage: React.FC = () => {
 
   const handleCreateDepartment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!deptCode || !deptName) return;
+    if (!deptCode.trim() || !deptName.trim()) return;
     try {
+      setSavingDept(true);
       await apiClient.post('/admin/departments/', {
-        code: deptCode,
-        name: deptName,
-        description: deptDesc
+        code: deptCode.trim(),
+        name: deptName.trim(),
+        description: deptDesc.trim(),
       });
       setShowDeptModal(false);
       setDeptCode('');
       setDeptName('');
       setDeptDesc('');
-      showToast('✓ Thêm bộ môn mới thành công!', 'success');
-      fetchDepartments();
+      notify.success('Thêm bộ môn mới thành công!');
+      await fetchDepartments();
     } catch (err: any) {
-      showToast('❌ Lỗi tạo bộ môn: ' + (err.response?.data?.detail || err.message), 'error');
+      notify.error(`Lỗi tạo bộ môn: ${getErrorMessage(err)}`);
+    } finally {
+      setSavingDept(false);
     }
   };
 
@@ -982,43 +1052,46 @@ export const BatchesPage: React.FC = () => {
 
   const handleSaveEditDept = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingDept || !editDeptCode || !editDeptName) return;
+    if (!editingDept || !editDeptCode.trim() || !editDeptName.trim()) return;
     try {
+      setSavingEditDept(true);
       await apiClient.put(`/admin/departments/${editingDept.id}/`, {
-        code: editDeptCode,
-        name: editDeptName,
-        description: editDeptDesc,
+        code: editDeptCode.trim(),
+        name: editDeptName.trim(),
+        description: editDeptDesc.trim(),
       });
-      showToast(`✓ Đã cập nhật bộ môn "${editDeptCode}" thành công!`, 'success');
+      notify.success(`Đã cập nhật bộ môn "${editDeptCode.trim()}" thành công!`);
       setEditingDept(null);
-      fetchDepartments();
-      fetchSupervisors();
+      await Promise.all([fetchDepartments(), fetchSupervisors()]);
     } catch (err: any) {
-      showToast('❌ Lỗi cập nhật bộ môn: ' + (err.response?.data?.detail || err.message), 'error');
+      notify.error(`Lỗi cập nhật bộ môn: ${getErrorMessage(err)}`);
+    } finally {
+      setSavingEditDept(false);
     }
   };
 
   const handleDeleteDept = async (dept: Department, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     const count = dept.supervisor_count || getSupervisorsForDept(dept).length;
-    if (count > 0) {
-      if (!confirm(`Bộ môn "${dept.name}" (${dept.code}) đang có ${count} giảng viên trực thuộc. Nếu xóa, các giảng viên này sẽ ở trạng thái chưa thuộc bộ môn. Bạn vẫn muốn tiếp tục xóa?`)) {
-        return;
-      }
-    } else {
-      if (!confirm(`Bạn có chắc chắn muốn xóa bộ môn "${dept.name}" (${dept.code})?`)) {
-        return;
-      }
-    }
+    const msg =
+      count > 0
+        ? `Bộ môn "${dept.name}" (${dept.code}) đang có ${count} giảng viên trực thuộc. Nếu xóa, các giảng viên này sẽ ở trạng thái chưa thuộc bộ môn. Bạn vẫn muốn tiếp tục xóa?`
+        : `Bạn có chắc chắn muốn xóa bộ môn "${dept.name}" (${dept.code})?`;
+    const ok = await confirmDialog(msg, {
+      title: 'Xóa bộ môn chuyên môn',
+      confirmText: 'Xóa bộ môn',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await apiClient.delete(`/admin/departments/${dept.id}/`);
-      showToast(`✓ Đã xóa bộ môn ${dept.code} thành công!`, 'success');
+      notify.success(`Đã xóa bộ môn ${dept.code} thành công!`);
       fetchDepartments();
       if (selectedDeptForSupervisors?.id === dept.id) {
         setSelectedDeptForSupervisors(null);
       }
     } catch (err: any) {
-      showToast('❌ Lỗi xóa bộ môn: ' + (err.response?.data?.detail || err.message), 'error');
+      notify.error(`Lỗi xóa bộ môn: ${getErrorMessage(err)}`);
     }
   };
 
@@ -1037,13 +1110,12 @@ export const BatchesPage: React.FC = () => {
       await apiClient.patch(`/admin/supervisors/${selectedAssignSupervisorId}/profile/`, {
         department_id: targetDeptForAssign.id,
       });
-      showToast(`✓ Đã gán giảng viên vào ${formatDeptName(targetDeptForAssign.code, targetDeptForAssign.name)} thành công!`, 'success');
+      notify.success(`Đã gán giảng viên vào ${formatDeptName(targetDeptForAssign.code, targetDeptForAssign.name)} thành công!`);
       setShowAssignSupervisorModal(false);
       setSelectedAssignSupervisorId('');
-      await fetchSupervisors();
-      await fetchDepartments();
+      await Promise.all([fetchSupervisors(), fetchDepartments()]);
     } catch (err: any) {
-      showToast('❌ Lỗi gán giảng viên: ' + (err.response?.data?.detail || err.message), 'error');
+      notify.error(`Lỗi gán giảng viên: ${getErrorMessage(err)}`);
     } finally {
       setAssigningLoading(false);
     }
@@ -1055,49 +1127,78 @@ export const BatchesPage: React.FC = () => {
     setSupDeptId(sup.department_obj || '');
     setSupMultiplier(sup.academic_rank_multiplier || 1.0);
     setSupInterest(sup.research_interest || '');
-    setSupTopicAreaIds((sup as any).topic_area_ids || []);
+    const explicitIds = (sup as any).topic_area_ids;
+    if (Array.isArray(explicitIds)) {
+      setSupTopicAreaIds(explicitIds.map(Number).filter(Boolean));
+    } else if (Array.isArray(sup.topic_areas)) {
+      setSupTopicAreaIds(
+        sup.topic_areas
+          .map((t: any) => (typeof t === 'object' ? Number(t.id) : Number(topicAreas.find((a) => a.name === t)?.id)))
+          .filter(Boolean)
+      );
+    } else {
+      setSupTopicAreaIds([]);
+    }
   };
 
   const handleSaveSupervisor = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingSupervisor) return;
     try {
+      setSavingSupervisor(true);
       await apiClient.patch(`/admin/supervisors/${editingSupervisor.id}/profile/`, {
         academic_title: supTitle,
         department_id: supDeptId ? Number(supDeptId) : null,
         academic_rank_multiplier: supMultiplier,
         research_interest: supInterest,
-        topic_area_ids: supTopicAreaIds
+        topic_area_ids: supTopicAreaIds,
       });
       setEditingSupervisor(null);
-      fetchSupervisors();
-      showToast('✓ Đã cập nhật học vị & hệ số capacity của Giảng viên thành công!', 'success');
+      await Promise.all([fetchSupervisors(), fetchDepartments()]);
+      notify.success('Đã cập nhật học vị & hệ số capacity của Giảng viên thành công!');
     } catch (err: any) {
-      showToast('❌ Lỗi cập nhật giảng viên: ' + (err.response?.data?.detail || err.message), 'error');
+      notify.error(`Lỗi cập nhật giảng viên: ${getErrorMessage(err)}`);
+    } finally {
+      setSavingSupervisor(false);
     }
   };
 
   const handleCloseBatch = async (batchId: number) => {
-    if (!confirm('Bạn có chắc chắn muốn KẾT THÚC đợt đồ án này? Sau khi kết thúc, đợt sẽ được chuyển vào Kho lưu trữ các đợt đã hoàn tất.')) return;
+    const ok = await confirmDialog(
+      'Bạn có chắc chắn muốn KẾT THÚC đợt đồ án này? Sau khi kết thúc, đợt sẽ được chuyển vào Kho lưu trữ các đợt đã hoàn tất.',
+      {
+        title: 'Kết thúc & Lưu trữ đợt đồ án',
+        confirmText: 'Kết thúc đợt',
+        danger: true,
+      }
+    );
+    if (!ok) return;
     try {
-      // Optimistic state update: mark as closed immediately
       setBatches((prev) =>
         prev.map((b) =>
           b.id === batchId ? { ...b, is_closed: true, is_active: false, current_stage: 'COMPLETED' } : b
         )
       );
       const res = await apiClient.post(`/admin/batches/${batchId}/close/`);
-      showToast(res.data?.message || '✓ Đã kết thúc và chuyển đợt đồ án vào kho lưu trữ thành công!', 'success');
+      if (selectedBatchId === batchId) {
+        setShowBatchConfigModal(false);
+      }
+      notify.success(res.data?.message || 'Đã kết thúc và chuyển đợt đồ án vào kho lưu trữ thành công!');
       fetchBatches();
     } catch (err: any) {
-      showToast('❌ Lỗi kết thúc đợt: ' + (err.response?.data?.detail || err.message), 'error');
+      notify.error(`Lỗi kết thúc đợt: ${getErrorMessage(err)}`);
       fetchBatches();
     }
   };
 
   const handleReopenBatch = async (batchId: number, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (!confirm('Bạn có chắc chắn muốn MỞ LẠI đợt đồ án này?')) return;
+    const ok = await confirmDialog('Bạn có chắc chắn muốn MỞ LẠI đợt đồ án này?', {
+      title: 'Mở lại đợt đồ án',
+      confirmText: 'Mở lại đợt',
+      variant: 'warning',
+    });
+    if (!ok) return;
     try {
       setBatches((prev) =>
         prev.map((b) =>
@@ -1105,10 +1206,10 @@ export const BatchesPage: React.FC = () => {
         )
       );
       const res = await apiClient.post(`/admin/batches/${batchId}/reopen/`);
-      showToast(res.data?.message || '✓ Đã mở lại đợt đồ án thành công!', 'success');
+      notify.success(res.data?.message || 'Đã mở lại đợt đồ án thành công!');
       fetchBatches();
     } catch (err: any) {
-      showToast('❌ Lỗi mở lại đợt: ' + (err.response?.data?.detail || err.message), 'error');
+      notify.error(`Lỗi mở lại đợt: ${getErrorMessage(err)}`);
       fetchBatches();
     }
   };
@@ -1117,14 +1218,14 @@ export const BatchesPage: React.FC = () => {
     if (e) e.stopPropagation();
     const batch = batches.find((item) => item.id === batchId);
     if (!batch || (batch.student_count || 0) === 0) {
-      showToast('❌ Không thể mở đợt khi chưa có sinh viên. Hãy thêm hoặc import sinh viên trước.', 'error');
+      notify.error('Không thể mở đợt khi chưa có sinh viên. Hãy thêm hoặc import sinh viên trước.');
       return;
     }
     let batchQuotas = batchId === selectedBatchId ? quotas : [];
     if (batchId !== selectedBatchId) {
       try {
         const quotaRes = await apiClient.get(`/admin/quotas/?batch_id=${batchId}`);
-        batchQuotas = Array.isArray(quotaRes.data) ? quotaRes.data : [];
+        batchQuotas = Array.isArray(quotaRes.data) ? quotaRes.data : (quotaRes.data?.results || []);
       } catch {
         batchQuotas = [];
       }
@@ -1133,25 +1234,34 @@ export const BatchesPage: React.FC = () => {
       setSelectedBatchId(batchId);
       setBatchDetailTab('supervisors');
       setShowBatchConfigModal(true);
-      showToast('❌ Hãy chọn ít nhất một giảng viên tham gia đợt trước khi mở.', 'error');
+      notify.warning('Hãy chọn ít nhất một giảng viên tham gia đợt trước khi mở.');
       return;
     }
-    if (!confirm('Mở đợt cho sinh viên đăng ký nguyện vọng ngay bây giờ?')) return;
+    const ok = await confirmDialog('Mở đợt cho sinh viên đăng ký nguyện vọng ngay bây giờ?', {
+      title: 'Mở đợt đăng ký nguyện vọng',
+      confirmText: 'Mở đợt',
+    });
+    if (!ok) return;
     try {
       const res = await apiClient.post(`/admin/batches/${batchId}/open/`);
-      showToast(res.data?.message || '✓ Đã MỞ đợt. Sinh viên có thể đăng ký nguyện vọng!', 'success');
+      notify.success(res.data?.message || 'Đã MỞ đợt. Sinh viên có thể đăng ký nguyện vọng!');
       fetchBatches();
     } catch (err: any) {
-      showToast('❌ Lỗi mở đợt: ' + (err.response?.data?.detail || err.message), 'error');
+      notify.error(`Lỗi mở đợt: ${getErrorMessage(err)}`);
       fetchBatches();
     }
   };
 
   const handleOpenStage5 = async (batchId: number, e?: React.MouseEvent) => {
     e?.stopPropagation();
-    if (!confirm(
-      'Mở GĐ5 cho đợt này? Sau khi mở, GVHD có thể giao task và nhận xét báo cáo tuần; sinh viên có thể thực hiện task và nộp báo cáo tiến độ.'
-    )) return;
+    const ok = await confirmDialog(
+      'Mở GĐ5 cho đợt này? Sau khi mở, GVHD có thể giao task và nhận xét báo cáo tuần; sinh viên có thể thực hiện task và nộp báo cáo tiến độ.',
+      {
+        title: 'Chuyển sang Giai đoạn 5',
+        confirmText: 'Mở GĐ5',
+      }
+    );
+    if (!ok) return;
 
     try {
       await apiClient.patch(`/admin/batches/${batchId}/`, {
@@ -1160,12 +1270,82 @@ export const BatchesPage: React.FC = () => {
       setBatches((prev) => prev.map((batch) => (
         batch.id === batchId ? { ...batch, current_stage: 'PHASE_5_IN_PROGRESS' } : batch
       )));
-      showToast('✓ Đã mở GĐ5 – Thực hiện đồ án & Báo cáo tiến độ.', 'success');
+      notify.success('Đã mở GĐ5 – Thực hiện đồ án & Báo cáo tiến độ.');
       fetchBatches();
     } catch (err: any) {
-      showToast(`❌ Không thể mở GĐ5: ${err.response?.data?.detail || err.message}`, 'error');
+      notify.error(`Không thể mở GĐ5: ${getErrorMessage(err)}`);
     }
   };
+
+  const closeTopMostModal = useCallback(() => {
+    if (showStudentsModal) {
+      setShowStudentsModal(false);
+    } else if (editingSupervisor && !savingSupervisor) {
+      setEditingSupervisor(null);
+    } else if (showAssignSupervisorModal && !assigningLoading) {
+      setShowAssignSupervisorModal(false);
+    } else if (selectedDeptForSupervisors) {
+      setSelectedDeptForSupervisors(null);
+    } else if (editingDept && !savingEditDept) {
+      setEditingDept(null);
+    } else if (showDeptModal && !savingDept) {
+      setShowDeptModal(false);
+    } else if (showAddStudentModal && !addLoading) {
+      setShowAddStudentModal(false);
+    } else if (showImportModal && !importing) {
+      setShowImportModal(false);
+      setImportFile(null);
+      setImportResult(null);
+    } else if (showSupervisorPicker && !savingSupervisors) {
+      setShowSupervisorPicker(false);
+    } else if (editingBatch && !editBatchSaving) {
+      setEditingBatch(null);
+    } else if (showCreateModal && !creatingBatch) {
+      setShowCreateModal(false);
+    } else if (showBatchConfigModal && !enforcingDeadlines && !msSaving) {
+      setShowBatchConfigModal(false);
+    }
+  }, [
+    showStudentsModal,
+    editingSupervisor,
+    savingSupervisor,
+    showAssignSupervisorModal,
+    assigningLoading,
+    selectedDeptForSupervisors,
+    editingDept,
+    savingEditDept,
+    showDeptModal,
+    savingDept,
+    showAddStudentModal,
+    addLoading,
+    showImportModal,
+    importing,
+    showSupervisorPicker,
+    savingSupervisors,
+    editingBatch,
+    editBatchSaving,
+    showCreateModal,
+    creatingBatch,
+    showBatchConfigModal,
+    enforcingDeadlines,
+    msSaving,
+  ]);
+
+  const anyModalOpen = Boolean(
+    showStudentsModal ||
+      editingSupervisor ||
+      showAssignSupervisorModal ||
+      selectedDeptForSupervisors ||
+      editingDept ||
+      showDeptModal ||
+      showAddStudentModal ||
+      showImportModal ||
+      showSupervisorPicker ||
+      editingBatch ||
+      showCreateModal ||
+      showBatchConfigModal
+  );
+  useModalEscape(anyModalOpen, closeTopMostModal);
 
   // Filter students for table display
   const filteredStudents = students.filter((s) => {
@@ -1173,7 +1353,12 @@ export const BatchesPage: React.FC = () => {
     const q = studentSearch.trim().toLowerCase();
     const fullName = (s.full_name || `${s.last_name || ''} ${s.first_name || ''}`).toLowerCase();
     const regNo = (s.student_profile?.registration_no || s.username || '').toLowerCase();
-    const cls = (s.student_profile?.course_class?.class_name || s.student_profile?.department || '').toLowerCase();
+    const cls = (
+      s.student_profile?.class_name ||
+      s.student_profile?.course_class?.class_name ||
+      s.student_profile?.department ||
+      ''
+    ).toLowerCase();
     const eml = (s.email || '').toLowerCase();
     return fullName.includes(q) || regNo.includes(q) || cls.includes(q) || eml.includes(q);
   });
@@ -1207,18 +1392,22 @@ export const BatchesPage: React.FC = () => {
         {/* Navigation Tabs */}
         <div className="utc-subnav-tabs">
           <button
+            type="button"
             className={`utc-subnav-btn ${activeTab === 'batches' ? 'active' : ''}`}
             onClick={() => {
               setActiveTab('batches');
               setSelectedBatchId(null);
             }}
           >
-            📅 Đợt Đang Hoạt Động ({activeBatches.length})
+            <CalendarClock size={16} />
+            <span>Đợt Đang Hoạt Động ({activeBatches.length})</span>
           </button>
           <button
+            type="button"
             className={`utc-subnav-btn ${activeTab === 'archived' ? 'active' : ''}`}
             onClick={() => {
               setActiveTab('archived');
+              setBatchDetailTab('students');
               if (!archivedBatches.some((batch) => batch.id === selectedBatchId)) {
                 const nextBatchId = archivedBatches[0]?.id ?? null;
                 setSelectedBatchId(nextBatchId);
@@ -1226,19 +1415,24 @@ export const BatchesPage: React.FC = () => {
               }
             }}
           >
-            🗄️ Kho Lưu Trữ Đợt Đã Kết Thúc ({archivedBatches.length})
+            <Archive size={16} />
+            <span>Kho Lưu Trữ Đợt Đã Kết Thúc ({archivedBatches.length})</span>
           </button>
           <button
+            type="button"
             className={`utc-subnav-btn ${activeTab === 'departments' ? 'active' : ''}`}
             onClick={() => setActiveTab('departments')}
           >
-            🏢 Danh Mục Bộ Môn Khoa CNTT
+            <Building2 size={16} />
+            <span>Danh Mục Bộ Môn Khoa CNTT</span>
           </button>
           <button
+            type="button"
             className={`utc-subnav-btn ${activeTab === 'supervisors' ? 'active' : ''}`}
             onClick={() => setActiveTab('supervisors')}
           >
-            👨‍🏫 Học Vị & Hướng Nghiên Cứu GV
+            <Users size={16} />
+            <span>Học Vị &amp; Hướng Nghiên Cứu GV</span>
           </button>
         </div>
 
@@ -1247,7 +1441,7 @@ export const BatchesPage: React.FC = () => {
           <>
             <div className="utc-batches-header-bar">
               <div className="utc-batches-header-info">
-                <h3>Giai Đoạn 1: Khởi Tạo Đợt Đồ Án & Quản Lý Sinh Viên UTC</h3>
+                <h3>Giai Đoạn 1: Khởi Tạo Đợt Đồ Án &amp; Quản Lý Sinh Viên UTC</h3>
                 <p>Khởi tạo đợt đồ án mới. Chọn một đợt bên dưới để quản lý sinh viên và dữ liệu của đợt đó.</p>
               </div>
               <div className="utc-batches-actions">
@@ -1255,10 +1449,10 @@ export const BatchesPage: React.FC = () => {
                   type="button"
                   onClick={() => setShowCreateModal(true)}
                   className="utc-btn-primary"
-                  style={{ background: '#475569' }}
                   title="Tạo đợt làm đồ án mới"
                 >
-                  <span>➕</span> Tạo đợt ĐATN mới
+                  <Plus size={16} />
+                  <span>Tạo đợt ĐATN mới</span>
                 </button>
               </div>
             </div>
@@ -1381,7 +1575,7 @@ export const BatchesPage: React.FC = () => {
                             }}
                             aria-pressed={isSelected}
                           >
-                            <span>{isSelected ? '✓' : '👁'}</span>
+                            {isSelected ? <Check size={14} /> : <Eye size={14} />}
                             <span>{isSelected ? 'Đang theo dõi' : 'Theo dõi tiến trình'}</span>
                           </button>
                           <button
@@ -1395,7 +1589,7 @@ export const BatchesPage: React.FC = () => {
                               localStorage.setItem('utc_selected_batch_id', String(batch.id));
                             }}
                           >
-                            <span>⚙️</span>
+                            <Settings size={14} />
                             <span>Cấu hình đợt</span>
                           </button>
                         </div>
@@ -1403,9 +1597,10 @@ export const BatchesPage: React.FC = () => {
                         <div className="utc-batch-actions-secondary">
                           {batch.current_stage === 'PHASE_1_SETUP' && (
                             <button
+                              type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleOpenBatch(batch.id);
+                                handleOpenBatch(batch.id, e);
                               }}
                               className="utc-btn-open-batch"
                               disabled={(batch.student_count || 0) === 0}
@@ -1413,7 +1608,7 @@ export const BatchesPage: React.FC = () => {
                                 ? 'Phải thêm hoặc import sinh viên trước khi mở đợt'
                                 : 'Mở đợt cho sinh viên đăng ký nguyện vọng'}
                             >
-                              <span>{(batch.student_count || 0) === 0 ? '🔒' : '🔓'}</span>
+                              {(batch.student_count || 0) === 0 ? <Lock size={13} /> : <Unlock size={13} />}
                               <span>{(batch.student_count || 0) === 0 ? 'Chưa có SV' : 'Mở đợt (OPEN)'}</span>
                             </button>
                           )}
@@ -1424,29 +1619,31 @@ export const BatchesPage: React.FC = () => {
                               className="utc-btn-open-batch"
                               title="Mở Task Board, nhật ký và báo cáo tuần cho sinh viên/GVHD"
                             >
-                              <span>🚀</span>
+                              <Rocket size={13} />
                               <span>Mở GĐ5</span>
                             </button>
                           )}
                           <button
                             type="button"
-                            className="utc-btn-outline"
+                            className="utc-btn-outline utc-btn-sm"
                             onClick={(e) => handleOpenEditBatch(batch, e)}
                             title="Chỉnh sửa tên, mã, thời gian bắt đầu/kết thúc đợt"
-                            style={{ padding: '0.45rem 0.7rem', fontSize: '0.8rem' }}
                           >
-                            ✏️ Sửa
+                            <Pencil size={13} />
+                            <span>Sửa</span>
                           </button>
                           <button
                             type="button"
-                            className="utc-btn-outline"
+                            className="utc-btn-outline utc-btn-sm"
                             onClick={(e) => handleDeleteBatch(batch, e)}
                             title="Xóa đợt đồ án"
-                            style={{ padding: '0.45rem 0.65rem', fontSize: '0.8rem', color: '#dc2626', borderColor: '#fecaca' }}
+                            aria-label={`Xóa đợt ${batch.batch_code}`}
+                            style={{ color: '#dc2626', borderColor: '#fecaca' }}
                           >
-                            🗑️
+                            <Trash2 size={13} />
                           </button>
                           <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               handleCloseBatch(batch.id);
@@ -1454,7 +1651,7 @@ export const BatchesPage: React.FC = () => {
                             className="utc-btn-close-batch"
                             title="Kết thúc đợt đồ án này và chuyển vào kho lưu trữ"
                           >
-                            <span>🔒</span>
+                            <Lock size={13} />
                             <span>Kết thúc đợt</span>
                           </button>
                         </div>
@@ -1466,17 +1663,50 @@ export const BatchesPage: React.FC = () => {
             )}
 
             {/* Batch configuration is opened explicitly from each batch card. */}
-            {selectedBatchId && showBatchConfigModal && (
-              <div className="utc-modal-backdrop">
+            {selectedBatchId && showBatchConfigModal && (() => {
+              const isBatchReadOnly = Boolean(currBatch?.is_closed || currBatch?.current_stage === 'COMPLETED');
+              return (
+              <div
+                className="utc-modal-backdrop"
+                onMouseDown={(e) => {
+                  if (e.target === e.currentTarget && !enforcingDeadlines && !msSaving) {
+                    setShowBatchConfigModal(false);
+                  }
+                }}
+              >
                 <div className="utc-modal-card utc-batch-config-modal">
                   <div className="utc-modal-head">
-                    <div>
-                      <h4>⚙️ Cấu hình Đợt ĐATN: #{selectedBatchId} - {currBatch?.batch_name}</h4>
-                      <p style={{ margin: '0.25rem 0 0', color: '#64748b', fontSize: '0.85rem' }}>
-                        Quản lý sinh viên, lớp học phần và giảng viên tham gia đợt
-                      </p>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
+                      <span
+                        style={{
+                          width: 38,
+                          height: 38,
+                          borderRadius: 10,
+                          background: '#e0f2fe',
+                          color: '#0284c7',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Settings size={20} />
+                      </span>
+                      <div style={{ minWidth: 0 }}>
+                        <h4>Cấu hình Đợt ĐATN: #{selectedBatchId} – {currBatch?.batch_name}</h4>
+                        <p className="utc-classes-subtitle">
+                          Quản lý sinh viên, lớp học phần, giảng viên &amp; mốc thời gian của đợt
+                        </p>
+                      </div>
                     </div>
-                    <button type="button" onClick={() => setShowBatchConfigModal(false)} className="utc-btn-close">✕</button>
+                    <button
+                      type="button"
+                      onClick={() => setShowBatchConfigModal(false)}
+                      className="utc-btn-close"
+                      aria-label="Đóng cửa sổ cấu hình đợt"
+                    >
+                      <X size={18} />
+                    </button>
                   </div>
                   <div className="utc-batch-config-body">
               <div className="utc-classes-section">
@@ -1488,25 +1718,35 @@ export const BatchesPage: React.FC = () => {
                   <div className="utc-batches-actions">
                     <button
                       type="button"
+                      disabled={isBatchReadOnly}
                       onClick={() => {
                         setAddError(null);
+                        setAddErrors({});
+                        setAddTouched({});
                         if (currBatch && currBatch.program_type !== 'BOTH') {
                           setAddEduProgram(currBatch.program_type);
                         }
                         setShowAddStudentModal(true);
                       }}
                       className="utc-btn-primary"
-                      title="Thêm sinh viên thủ công vào đợt ĐATN đang chọn"
+                      title={isBatchReadOnly ? 'Đợt đã kết thúc' : 'Thêm sinh viên thủ công vào đợt ĐATN đang chọn'}
                     >
-                      <span>👤➕</span> Thêm Sinh Viên
+                      <UserPlus size={16} />
+                      <span>Thêm Sinh Viên</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => setShowImportModal(true)}
+                      disabled={isBatchReadOnly}
+                      onClick={() => {
+                        setImportFile(null);
+                        setImportResult(null);
+                        setShowImportModal(true);
+                      }}
                       className="utc-btn-emerald"
-                      title="Import sinh viên vào đợt ĐATN đang chọn từ file Excel UTC"
+                      title={isBatchReadOnly ? 'Đợt đã kết thúc' : 'Import sinh viên vào đợt ĐATN đang chọn từ file Excel UTC'}
                     >
-                      <span>📊</span> Import Sinh Viên (Excel)
+                      <FileSpreadsheet size={16} />
+                      <span>Import Sinh Viên (Excel)</span>
                     </button>
                     <button
                       type="button"
@@ -1514,50 +1754,63 @@ export const BatchesPage: React.FC = () => {
                       className="utc-btn-outline"
                       title="Xuất danh sách sinh viên của đợt ĐATN đang chọn"
                     >
-                      <span>📤</span> Export Sinh Viên (.xlsx)
+                      <Upload size={16} />
+                      <span>Export Sinh Viên (.xlsx)</span>
                     </button>
                   </div>
                 </div>
 
-                <div className="utc-batch-subtabs">
+                <div className="utc-batch-subtabs" role="tablist" aria-label="Các mục cấu hình đợt">
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={batchDetailTab === 'students'}
                     className={`utc-batch-subtab-btn ${batchDetailTab === 'students' ? 'active' : ''}`}
                     onClick={() => setBatchDetailTab('students')}
                   >
-                    <span>🎓</span> Danh Sách Sinh Viên Thuộc Đợt
+                    <GraduationCap size={16} />
+                    <span>Danh Sách Sinh Viên Thuộc Đợt</span>
                     <span className="utc-batch-subtab-badge">{students.length}</span>
                   </button>
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={batchDetailTab === 'classes'}
                     className={`utc-batch-subtab-btn ${batchDetailTab === 'classes' ? 'active' : ''}`}
                     onClick={() => setBatchDetailTab('classes')}
                   >
-                    <span>🏫</span> Danh Sách Lớp Học Phần
+                    <School size={16} />
+                    <span>Danh Sách Lớp Học Phần</span>
                     <span className="utc-batch-subtab-badge">{currentBatchClasses.length}</span>
                   </button>
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={batchDetailTab === 'supervisors'}
                     className={`utc-batch-subtab-btn ${batchDetailTab === 'supervisors' ? 'active' : ''}`}
                     onClick={() => setBatchDetailTab('supervisors')}
                   >
-                    <span>👨‍🏫</span> Giảng Viên Trong Đợt &amp; Quota
+                    <Users size={16} />
+                    <span>Giảng Viên Trong Đợt &amp; Quota</span>
                     <span className="utc-batch-subtab-badge">{quotas.length}</span>
                   </button>
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={batchDetailTab === 'milestones'}
                     className={`utc-batch-subtab-btn ${batchDetailTab === 'milestones' ? 'active' : ''}`}
                     onClick={() => setBatchDetailTab('milestones')}
                   >
-                    <span>🗓️</span> Mốc Thời Gian (Timeline)
+                    <CalendarClock size={16} />
+                    <span>Mốc Thời Gian (Timeline)</span>
                     <span className="utc-batch-subtab-badge">{milestones.length}</span>
-                    {deadlinePreview && deadlinePreview.candidate_count > 0 && !currBatch?.is_closed && currBatch?.current_stage !== 'COMPLETED' && (
+                    {deadlinePreview && deadlinePreview.candidate_count > 0 && !isBatchReadOnly && (
                       <span
                         className="utc-batch-subtab-badge"
-                        style={{ background: '#dc2626', color: '#fff' }}
+                        style={{ background: '#dc2626', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 3 }}
                         title={`${deadlinePreview.candidate_count} sinh viên quá hạn giai đoạn cần loại`}
                       >
-                        ⚠ {deadlinePreview.candidate_count}
+                        <AlertTriangle size={11} /> {deadlinePreview.candidate_count}
                       </span>
                     )}
                   </button>
@@ -1576,57 +1829,51 @@ export const BatchesPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={handleSeedDefaultMilestones}
-                        disabled={msSaving || Boolean(currBatch?.is_closed || currBatch?.current_stage === 'COMPLETED')}
+                        disabled={msSaving || isBatchReadOnly}
                         className="utc-btn-emerald"
                       >
-                        ⚡ {milestones.length > 0 ? 'Đặt lại 6 mốc chuẩn UTC' : 'Tạo nhanh 6 mốc chuẩn UTC'}
+                        <Zap size={16} />
+                        <span>{milestones.length > 0 ? 'Đặt lại 6 mốc chuẩn UTC' : 'Tạo nhanh 6 mốc chuẩn UTC'}</span>
                       </button>
                     </div>
 
-                    {(currBatch?.is_closed || currBatch?.current_stage === 'COMPLETED') && (
-                      <div style={{ padding: '0.65rem 0.9rem', borderRadius: '8px', background: '#fef3c7', border: '1px solid #fcd34d', color: '#92400e', fontSize: '0.84rem', fontWeight: 600 }}>
-                        🔒 Đợt đã kết thúc nên mốc thời gian đang ở chế độ chỉ đọc. Hãy mở lại đợt nếu cần điều chỉnh.
+                    {isBatchReadOnly && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.65rem 0.9rem', borderRadius: '8px', background: '#fef3c7', border: '1px solid #fcd34d', color: '#92400e', fontSize: '0.84rem', fontWeight: 600 }}>
+                        <Lock size={15} />
+                        <span>Đợt đã kết thúc nên mốc thời gian đang ở chế độ chỉ đọc. Hãy mở lại đợt nếu cần điều chỉnh.</span>
                       </div>
                     )}
 
-                    {deadlinePreview && deadlinePreview.candidate_count > 0 && !currBatch?.is_closed && currBatch?.current_stage !== 'COMPLETED' && (
+                    {deadlinePreview && deadlinePreview.candidate_count > 0 && !isBatchReadOnly && (
                       <div style={{ padding: '0.9rem 1rem', borderRadius: '10px', background: '#fef2f2', border: '1px solid #fecaca', display: 'grid', gap: '0.75rem' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
                           <div style={{ color: '#991b1b', fontSize: '0.88rem', lineHeight: 1.45 }}>
-                            <strong>⚠️ Phát hiện {deadlinePreview.candidate_count} sinh viên chưa hoàn thành giai đoạn đã hết hạn</strong>
+                            <strong>Phát hiện {deadlinePreview.candidate_count} sinh viên chưa hoàn thành giai đoạn đã hết hạn</strong>
                             {' '}({deadlinePreview.expired_stages.map((s) => `GĐ ${s.stage_number}`).join(', ')}). Sinh viên sẽ bị loại khỏi đợt đồ án này.
                           </div>
                           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                             <button
                               type="button"
-                              className="utc-btn-outline"
+                              className="utc-btn-outline utc-btn-sm"
                               onClick={() => setShowDeadlineCandidates((v) => !v)}
-                              style={{ padding: '0.45rem 0.8rem', fontSize: '0.8rem', borderColor: '#fca5a5', color: '#991b1b', background: '#fff' }}
+                              style={{ borderColor: '#fca5a5', color: '#991b1b', background: '#fff' }}
                             >
-                              {showDeadlineCandidates ? '▲ Ẩn danh sách' : `👁️ Xem ${deadlinePreview.candidate_count} SV`}
+                              <Eye size={14} />
+                              <span>{showDeadlineCandidates ? 'Ẩn danh sách' : `Xem ${deadlinePreview.candidate_count} SV`}</span>
                             </button>
                             <button
                               type="button"
                               onClick={handleEnforceDeadlines}
                               disabled={enforcingDeadlines}
-                              style={{
-                                padding: '0.45rem 0.9rem',
-                                fontSize: '0.8rem',
-                                fontWeight: 700,
-                                borderRadius: '8px',
-                                border: 'none',
-                                cursor: enforcingDeadlines ? 'wait' : 'pointer',
-                                background: '#dc2626',
-                                color: '#fff',
-                              }}
+                              className="utc-btn-danger utc-btn-sm"
                             >
-                              {enforcingDeadlines ? <><span className="m-spinner" aria-hidden="true" /> Đang xử lý...</> : `🚫 Loại ${deadlinePreview.candidate_count} SV quá hạn khỏi đợt`}
+                              {enforcingDeadlines ? <><span className="m-spinner" aria-hidden="true" /> Đang xử lý...</> : `Loại ${deadlinePreview.candidate_count} SV quá hạn khỏi đợt`}
                             </button>
                           </div>
                         </div>
 
                         {showDeadlineCandidates && (
-                          <div className="utc-classes-table-wrapper" style={{ background: '#fff', borderRadius: '8px' }}>
+                          <div className="utc-classes-table-wrapper">
                             <table className="m-stagger utc-classes-table">
                               <thead>
                                 <tr>
@@ -1639,10 +1886,10 @@ export const BatchesPage: React.FC = () => {
                               <tbody>
                                 {deadlinePreview.candidates.map((c) => (
                                   <tr key={c.student_id}>
-                                    <td className="font-bold">{c.registration_no}</td>
-                                    <td>{c.full_name}</td>
-                                    <td><span style={{ color: '#b91c1c', fontWeight: 700 }}>GĐ {c.failed_stage}</span></td>
-                                    <td style={{ fontSize: '0.82rem', color: '#475569' }}>{c.reason}</td>
+                                    <td className="font-bold font-mono">{c.registration_no}</td>
+                                    <td className="font-semibold">{c.full_name}</td>
+                                    <td><span className="utc-pill pill-red">GĐ {c.failed_stage}</span></td>
+                                    <td className="text-muted" style={{ fontSize: '0.82rem' }}>{c.reason}</td>
                                   </tr>
                                 ))}
                               </tbody>
@@ -1652,25 +1899,14 @@ export const BatchesPage: React.FC = () => {
                       </div>
                     )}
 
-                    <form
-                      onSubmit={handleSaveMilestone}
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
-                        gap: '0.75rem',
-                        padding: '1rem',
-                        background: '#f8fafc',
-                        borderRadius: '10px',
-                        border: '1px solid #e2e8f0',
-                        alignItems: 'end',
-                      }}
-                    >
+                    <form onSubmit={handleSaveMilestone} className="utc-milestone-form-grid">
                       <div className="utc-form-group" style={{ marginBottom: 0 }}>
                         <label>Giai đoạn (1–6):</label>
                         <select
                           value={msStage}
                           onChange={(e) => setMsStage(Number(e.target.value))}
                           className="utc-input"
+                          disabled={isBatchReadOnly}
                         >
                           <option value={1}>GĐ 1: Khởi tạo đợt</option>
                           <option value={2}>GĐ 2: Nguyện vọng &amp; Phân công</option>
@@ -1680,11 +1916,12 @@ export const BatchesPage: React.FC = () => {
                           <option value={6}>GĐ 6: Bảo vệ &amp; Chấm điểm</option>
                         </select>
                       </div>
-                      <div className="utc-form-group" style={{ marginBottom: 0, gridColumn: 'span 2' }}>
+                      <div className="utc-form-group utc-milestone-span-2" style={{ marginBottom: 0 }}>
                         <label>Tên mốc thời gian (*):</label>
                         <input
                           type="text"
                           required
+                          disabled={isBatchReadOnly}
                           placeholder="VD: Hạn nộp đề cương chi tiết ĐATN"
                           value={msName}
                           onChange={(e) => setMsName(e.target.value)}
@@ -1695,6 +1932,7 @@ export const BatchesPage: React.FC = () => {
                         <label>Ngày bắt đầu:</label>
                         <input
                           type="date"
+                          disabled={isBatchReadOnly}
                           value={msStart}
                           onChange={(e) => setMsStart(e.target.value)}
                           className="utc-input"
@@ -1704,28 +1942,36 @@ export const BatchesPage: React.FC = () => {
                         <label>Hạn chót (Kết thúc):</label>
                         <input
                           type="date"
+                          disabled={isBatchReadOnly}
                           value={msEnd}
                           onChange={(e) => setMsEnd(e.target.value)}
                           className="utc-input"
                         />
                       </div>
-                      <div className="utc-form-group" style={{ marginBottom: 0, gridColumn: 'span 2' }}>
+                      <div className="utc-form-group utc-milestone-span-2" style={{ marginBottom: 0 }}>
                         <label>Ghi chú / Mô tả ngắn:</label>
                         <input
                           type="text"
+                          disabled={isBatchReadOnly}
                           placeholder="Hướng dẫn nhanh cho sinh viên & giảng viên..."
                           value={msDesc}
                           onChange={(e) => setMsDesc(e.target.value)}
                           className="utc-input"
                         />
                       </div>
-                      <div style={{ display: 'flex', gap: '0.5rem' }}>
+                      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                         <button
                           type="submit"
-                          disabled={msSaving || Boolean(currBatch?.is_closed || currBatch?.current_stage === 'COMPLETED')}
+                          disabled={msSaving || isBatchReadOnly}
                           className="utc-btn-primary"
                         >
-                          {msSaving ? <><span className="m-spinner" aria-hidden="true" /> Đang lưu...</> : editingMilestoneId ? '💾 Cập nhật mốc' : '➕ Thêm mốc'}
+                          {msSaving ? (
+                            <><span className="m-spinner" aria-hidden="true" /> Đang lưu...</>
+                          ) : editingMilestoneId ? (
+                            <><Save size={15} /> Cập nhật mốc</>
+                          ) : (
+                            <><Plus size={15} /> Thêm mốc</>
+                          )}
                         </button>
                         {editingMilestoneId && (
                           <button type="button" onClick={resetMilestoneForm} className="utc-btn-cancel">
@@ -1749,7 +1995,7 @@ export const BatchesPage: React.FC = () => {
                               <th>Bắt đầu</th>
                               <th>Hạn chót</th>
                               <th>Trạng thái</th>
-                              <th style={{ width: '140px', textAlign: 'center' }}>Thao tác</th>
+                              <th style={{ width: '120px', textAlign: 'center' }}>Thao tác</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1758,20 +2004,19 @@ export const BatchesPage: React.FC = () => {
                                 <td className="font-bold">GĐ {m.stage_number}</td>
                                 <td>
                                   <div className="font-bold">{m.name}</div>
-                                  {m.description && <div style={{ fontSize: '0.78rem', color: '#64748b' }}>{m.description}</div>}
+                                  {m.description && <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: 2 }}>{m.description}</div>}
                                 </td>
                                 <td>{m.start_date ? new Date(m.start_date).toLocaleDateString('vi-VN') : '—'}</td>
                                 <td>{m.end_date ? new Date(m.end_date).toLocaleDateString('vi-VN') : '—'}</td>
                                 <td>
                                   <span
-                                    style={{
-                                      padding: '2px 8px',
-                                      borderRadius: '999px',
-                                      fontSize: '0.75rem',
-                                      fontWeight: 700,
-                                      background: m.status === 'ACTIVE' ? '#dcfce7' : m.status === 'EXPIRED' ? '#fee2e2' : '#e0f2fe',
-                                      color: m.status === 'ACTIVE' ? '#15803d' : m.status === 'EXPIRED' ? '#b91c1c' : '#0369a1',
-                                    }}
+                                    className={`utc-pill ${
+                                      m.status === 'ACTIVE'
+                                        ? 'pill-green'
+                                        : m.status === 'EXPIRED'
+                                        ? 'pill-red'
+                                        : 'pill-blue'
+                                    }`}
                                   >
                                     {m.status === 'ACTIVE'
                                       ? `Đang mở${m.days_left !== null && m.days_left !== undefined ? (m.days_left === 0 ? ' (Hạn hôm nay)' : m.days_left > 0 ? ` (Còn ${m.days_left} ngày)` : ` (Quá hạn ${Math.abs(m.days_left)} ngày)`) : ''}`
@@ -1782,12 +2027,13 @@ export const BatchesPage: React.FC = () => {
                                       : 'Chưa đặt ngày'}
                                   </span>
                                 </td>
-                                <td style={{ textAlign: 'center' }}>
+                                <td className="text-center">
                                   <div style={{ display: 'inline-flex', gap: '6px' }}>
                                     <button
                                       type="button"
-                                      className="utc-btn-outline"
-                                      style={{ padding: '4px 8px', fontSize: '0.78rem' }}
+                                      className="utc-btn-outline utc-btn-sm"
+                                      title="Chỉnh sửa mốc thời gian"
+                                      aria-label={`Chỉnh sửa mốc ${m.name}`}
                                       onClick={() => {
                                         const toLocalDateStr = (iso?: string | null) => {
                                           if (!iso) return '';
@@ -1805,17 +2051,20 @@ export const BatchesPage: React.FC = () => {
                                         setMsEnd(toLocalDateStr(m.end_date));
                                         setMsDesc(m.description || '');
                                       }}
-                                      disabled={Boolean(currBatch?.is_closed || currBatch?.current_stage === 'COMPLETED')}
+                                      disabled={isBatchReadOnly}
                                     >
-                                      ✏️
+                                      <Pencil size={14} />
                                     </button>
                                     <button
                                       type="button"
-                                      className="utc-btn-outline"
-                                      style={{ padding: '4px 8px', fontSize: '0.78rem', color: '#dc2626', borderColor: '#fca5a5' }}
+                                      className="utc-btn-outline utc-btn-sm"
+                                      title="Xóa mốc thời gian"
+                                      aria-label={`Xóa mốc ${m.name}`}
+                                      style={{ color: '#dc2626', borderColor: '#fca5a5' }}
                                       onClick={() => handleDeleteMilestone(m.id)}
+                                      disabled={isBatchReadOnly}
                                     >
-                                      🗑️
+                                      <Trash2 size={14} />
                                     </button>
                                   </div>
                                 </td>
@@ -1832,48 +2081,71 @@ export const BatchesPage: React.FC = () => {
                 {batchDetailTab === 'supervisors' && (
                   <div>
                     <div className="utc-student-search-bar">
-                      <input
-                        type="text"
-                        placeholder="🔍 Tìm giảng viên theo tên, mã GV, bộ môn..."
-                        value={quotaSearch}
-                        onChange={(e) => setQuotaSearch(e.target.value)}
-                        className="utc-search-input"
-                      />
-                      <span style={{ fontSize: '0.85rem', color: '#64748b' }}>
-                        Hiển thị <strong>{filteredQuotas.length}</strong> / {quotas.length} giảng viên
-                      </span>
-                      <button type="button" className="utc-btn-primary" onClick={openSupervisorPicker}>
-                        <span>👨‍🏫➕</span> Chọn Giảng Viên Vào Đợt
-                      </button>
+                      <div className="utc-search-field">
+                        <span className="utc-search-field-icon">
+                          <Search size={16} />
+                        </span>
+                        <input
+                          type="text"
+                          placeholder="Tìm giảng viên theo tên, mã GV, bộ môn..."
+                          value={quotaSearch}
+                          onChange={(e) => setQuotaSearch(e.target.value)}
+                          className="utc-search-input"
+                        />
+                        {quotaSearch && (
+                          <button
+                            type="button"
+                            className="utc-search-clear-btn"
+                            onClick={() => setQuotaSearch('')}
+                            aria-label="Xóa từ khóa"
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.85rem', color: '#64748b' }}>
+                          Hiển thị <strong>{filteredQuotas.length}</strong> / {quotas.length} giảng viên
+                        </span>
+                        <button
+                          type="button"
+                          className="utc-btn-primary"
+                          onClick={openSupervisorPicker}
+                          disabled={isBatchReadOnly}
+                        >
+                          <UserPlus size={16} />
+                          <span>Chọn Giảng Viên Vào Đợt</span>
+                        </button>
+                      </div>
                     </div>
 
                     <div
                       style={{
                         background: '#eff6ff',
                         border: '1px solid #bfdbfe',
-                        borderRadius: 8,
-                        padding: '0.7rem 0.9rem',
-                        marginBottom: '0.8rem',
-                        fontSize: '0.82rem',
+                        borderRadius: 10,
+                        padding: '0.75rem 1rem',
+                        marginBottom: '0.9rem',
+                        fontSize: '0.83rem',
                         color: '#1e40af',
                       }}
                     >
-                      ℹ️ Giảng viên chưa có trong danh sách sẽ được thêm tự động khi bấm "Lưu" (hệ số mặc định x5).
-                      Đây là chỉ tiêu số sinh viên mỗi giảng viên được phép hướng dẫn tối đa trong đợt này.
+                      Thiết lập chỉ tiêu (Max Quota) số sinh viên tối đa mỗi giảng viên được phép hướng dẫn trong đợt. Nhấn <strong>Chọn Giảng Viên Vào Đợt</strong> để thêm hoặc điều chỉnh danh sách giảng viên tham gia đợt.
                     </div>
 
                     {quotasLoading ? (
-                      <div className="utc-loading-box">Đang tải danh sách giảng viên & quota...</div>
+                      <div className="utc-loading-box">Đang tải danh sách giảng viên &amp; quota...</div>
                     ) : filteredQuotas.length === 0 ? (
-                      <div className="utc-empty-box" style={{ padding: '1.5rem', textAlign: 'center' }}>
-                        <div style={{ fontSize: '1.6rem', marginBottom: '0.3rem' }}>👨‍🏫</div>
-                        <div style={{ fontWeight: 600, color: '#1e293b' }}>Chưa có giảng viên nào trong đợt này.</div>
-                        <p style={{ color: '#64748b', fontSize: '0.85rem', margin: '0.3rem 0 0' }}>
+                      <div className="utc-empty-box" style={{ padding: '2rem', textAlign: 'center' }}>
+                        <div style={{ fontWeight: 700, color: '#1e293b', marginBottom: '0.35rem' }}>
+                          Chưa có giảng viên nào trong đợt này.
+                        </div>
+                        <p style={{ color: '#64748b', fontSize: '0.85rem', margin: 0 }}>
                           Nhấn <strong>Chọn Giảng Viên Vào Đợt</strong> để thêm giảng viên và cấu hình quota.
                         </p>
                       </div>
                     ) : (
-                      <div className="utc-table-container">
+                      <div className="utc-classes-table-wrapper">
                         <table className="m-stagger utc-classes-table">
                           <thead>
                             <tr>
@@ -1883,12 +2155,17 @@ export const BatchesPage: React.FC = () => {
                               <th>Bộ Môn</th>
                               <th style={{ width: '160px' }}>Max Quota (SV)</th>
                               <th>Đã phân công</th>
-                              <th>Hành động</th>
+                              <th style={{ textAlign: 'center', width: '140px' }}>Hành động</th>
                             </tr>
                           </thead>
                           <tbody>
                             {filteredQuotas.map((q: any) => (
-                              <QuotaRow key={q.id} quota={q} onSave={handleSaveQuota} />
+                              <QuotaRow
+                                key={q.id}
+                                quota={q}
+                                onSave={handleSaveQuota}
+                                readOnly={isBatchReadOnly}
+                              />
                             ))}
                           </tbody>
                         </table>
@@ -1901,13 +2178,28 @@ export const BatchesPage: React.FC = () => {
                 {batchDetailTab === 'students' && (
                   <div>
                     <div className="utc-student-search-bar">
-                      <input
-                        type="text"
-                        placeholder="🔍 Tìm kiếm sinh viên theo MSSV, Họ tên, Lớp..."
-                        value={studentSearch}
-                        onChange={(e) => setStudentSearch(e.target.value)}
-                        className="utc-search-input"
-                      />
+                      <div className="utc-search-field">
+                        <span className="utc-search-field-icon">
+                          <Search size={16} />
+                        </span>
+                        <input
+                          type="text"
+                          placeholder="Tìm kiếm sinh viên theo MSSV, Họ tên, Lớp, Email..."
+                          value={studentSearch}
+                          onChange={(e) => setStudentSearch(e.target.value)}
+                          className="utc-search-input"
+                        />
+                        {studentSearch && (
+                          <button
+                            type="button"
+                            className="utc-search-clear-btn"
+                            onClick={() => setStudentSearch('')}
+                            aria-label="Xóa từ khóa"
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </div>
                       <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
                         <span style={{ fontSize: '0.85rem', color: '#64748b' }}>
                           Hiển thị <strong>{filteredStudents.length}</strong> / {students.length} sinh viên
@@ -1928,7 +2220,7 @@ export const BatchesPage: React.FC = () => {
                         <table className="m-stagger utc-classes-table">
                           <thead>
                             <tr>
-                              <th style={{ width: '50px' }}>STT</th>
+                              <th style={{ width: '56px', textAlign: 'center' }}>STT</th>
                               <th>Mã Sinh Viên (MSSV)</th>
                               <th>Họ và Tên</th>
                               <th>Lớp Sinh Hoạt / HP</th>
@@ -1943,27 +2235,37 @@ export const BatchesPage: React.FC = () => {
                               const stdProf = st.student_profile || {};
                               const regNo = stdProf.registration_no || st.username;
                               const fullName = st.full_name || `${st.last_name || ''} ${st.first_name || ''}`.trim() || st.username;
-                              const className = stdProf.course_class?.class_name || stdProf.department || stdProf.batch_no || '—';
-                              const eduProg = stdProf.education_program || stdProf.degree_program || (stdProf.course_class?.education_program) || 'BACHELOR';
+                              const className =
+                                stdProf.class_name ||
+                                stdProf.course_class?.class_name ||
+                                stdProf.department ||
+                                stdProf.batch_no ||
+                                '—';
+                              const eduProg =
+                                stdProf.education_program ||
+                                stdProf.degree_program ||
+                                stdProf.course_class?.education_program ||
+                                'BACHELOR';
                               const phone = stdProf.phone_number || st.phone_number || '—';
                               const email = st.email || `${regNo}@sv.utc.edu.vn`;
 
                               return (
                                 <tr key={st.id || idx}>
                                   <td className="text-center font-bold text-gray-500">{idx + 1}</td>
-                                  <td className="font-bold text-blue-700">{regNo}</td>
+                                  <td className="font-bold font-mono text-blue-700">{regNo}</td>
                                   <td className="font-semibold">{fullName}</td>
                                   <td>{className}</td>
                                   <td>
                                     <span className={`utc-badge-edu ${eduProg === 'ENGINEER' ? 'edu-ks' : 'edu-cn'}`}>
-                                      {eduProg === 'ENGINEER' ? '⚙️ Kỹ sư' : '🎓 Cử nhân'}
+                                      {eduProg === 'ENGINEER' ? 'Kỹ sư' : 'Cử nhân'}
                                     </span>
                                   </td>
-                                  <td>{email}</td>
+                                  <td className="text-muted">{email}</td>
                                   <td>{phone}</td>
                                   <td>
-                                    <span className="utc-badge-active">
-                                      {st.is_active ? '🟢 Hoạt động' : '🔴 Khóa'}
+                                    <span className={`utc-badge-status ${st.is_active ? 'is-active' : 'is-locked'}`}>
+                                      <span className={`utc-dot ${st.is_active ? 'green' : 'red'}`} />
+                                      <span>{st.is_active ? 'Hoạt động' : 'Khóa'}</span>
                                     </span>
                                   </td>
                                 </tr>
@@ -1991,47 +2293,50 @@ export const BatchesPage: React.FC = () => {
                               <th>Chương trình</th>
                               <th>Hệ đào tạo</th>
                               <th>Nhóm</th>
-                              <th>Số Sinh Viên</th>
-                              <th style={{ textAlign: 'center', width: '90px' }}>Thao tác</th>
+                              <th style={{ textAlign: 'center' }}>Số Sinh Viên</th>
+                              <th style={{ textAlign: 'center', width: '100px' }}>Thao tác</th>
                             </tr>
                           </thead>
                           <tbody>
                             {currentBatchClasses.map((cls) => (
                               <tr key={cls.id}>
-                                <td className="font-bold">{cls.class_code}</td>
-                                <td>{cls.class_name}</td>
+                                <td className="font-bold font-mono">{cls.class_code}</td>
+                                <td className="font-semibold">{cls.class_name}</td>
                                 <td>
                                   <span className="utc-badge-prog">{cls.program_type}</span>
                                 </td>
                                 <td>
-                                  <span className={`utc-badge-edu ${cls.education_program === 'ENGINEER' ? 'edu-ks' : 'edu-cn'}`}>
-                                    {cls.education_program === 'ENGINEER' ? '⚙️ Kỹ sư' : '🎓 Cử nhân'}
+                                  <span
+                                    className={`utc-badge-edu ${
+                                      cls.education_program === 'ENGINEER'
+                                        ? 'edu-ks'
+                                        : cls.education_program === 'BOTH'
+                                        ? 'edu-both'
+                                        : 'edu-cn'
+                                    }`}
+                                  >
+                                    {cls.education_program === 'ENGINEER'
+                                      ? 'Kỹ sư'
+                                      : cls.education_program === 'BOTH'
+                                      ? 'Cử nhân & Kỹ sư'
+                                      : 'Cử nhân'}
                                   </span>
                                 </td>
                                 <td>{cls.class_group || '—'}</td>
                                 <td className="text-center font-bold text-blue-600">{cls.student_count}</td>
                                 <td className="text-center">
-                                  {cls.student_count === 0 ? (
+                                  {cls.student_count === 0 && !isBatchReadOnly ? (
                                     <button
                                       type="button"
                                       className="utc-btn-delete-class"
-                                      style={{
-                                        padding: '4px 10px',
-                                        fontSize: '0.8rem',
-                                        color: '#dc2626',
-                                        backgroundColor: '#fee2e2',
-                                        border: '1px solid #fca5a5',
-                                        borderRadius: '6px',
-                                        cursor: 'pointer',
-                                        fontWeight: 600
-                                      }}
                                       onClick={() => handleDeleteClass(cls.id, cls.class_code)}
                                       title="Xóa lớp học phần trống này"
                                     >
-                                      🗑️ Xóa
+                                      <Trash2 size={13} />
+                                      <span>Xóa</span>
                                     </button>
                                   ) : (
-                                    <span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>—</span>
+                                    <span className="text-muted">—</span>
                                   )}
                                 </td>
                               </tr>
@@ -2046,7 +2351,8 @@ export const BatchesPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-            )}
+              );
+            })()}
           </>
         )}
 
@@ -2168,7 +2474,7 @@ export const BatchesPage: React.FC = () => {
                           className="utc-btn-reopen-batch"
                           title="Mở lại đợt đồ án vào danh sách hoạt động"
                         >
-                          🔄 Mở lại đợt
+                          <RotateCcw size={13} /> <span>Mở lại đợt</span>
                         </button>
                       </div>
                     </div>
@@ -2181,14 +2487,11 @@ export const BatchesPage: React.FC = () => {
             {selectedBatchId && (
               <div className="utc-classes-section">
                 <div className="utc-classes-header">
-                  <h4>Hồ sơ Lưu Trữ Đợt ĐATN: #{selectedBatchId} - {currBatch?.batch_name}</h4>
-                  <span className="utc-classes-subtitle">Tra cứu danh sách sinh viên & các lớp học phần trong đợt đã lưu trữ</span>
+                  <div>
+                    <h4>Hồ sơ Lưu Trữ Đợt ĐATN: #{selectedBatchId} - {currBatch?.batch_name}</h4>
+                    <span className="utc-classes-subtitle">Tra cứu danh sách sinh viên &amp; các lớp học phần trong đợt đã lưu trữ</span>
+                  </div>
                 </div>
-
-                <SelectedBatchProgress
-                  key={`${selectedBatchId}-${currBatch?.current_stage}-${currBatch?.is_closed}-${milestoneVersion}`}
-                  batchId={selectedBatchId}
-                />
 
                 <div className="utc-batch-subtabs">
                   <button
@@ -2196,7 +2499,8 @@ export const BatchesPage: React.FC = () => {
                     className={`utc-batch-subtab-btn ${batchDetailTab === 'students' ? 'active' : ''}`}
                     onClick={() => setBatchDetailTab('students')}
                   >
-                    <span>🎓</span> Danh Sách Sinh Viên Lưu Trữ
+                    <GraduationCap size={16} />
+                    <span>Danh Sách Sinh Viên Lưu Trữ</span>
                     <span className="utc-batch-subtab-badge">{students.length}</span>
                   </button>
                   <button
@@ -2204,7 +2508,8 @@ export const BatchesPage: React.FC = () => {
                     className={`utc-batch-subtab-btn ${batchDetailTab === 'classes' ? 'active' : ''}`}
                     onClick={() => setBatchDetailTab('classes')}
                   >
-                    <span>🏫</span> Danh Sách Lớp Học Phần
+                    <School size={16} />
+                    <span>Danh Sách Lớp Học Phần</span>
                     <span className="utc-batch-subtab-badge">{currentBatchClasses.length}</span>
                   </button>
                 </div>
@@ -2212,15 +2517,32 @@ export const BatchesPage: React.FC = () => {
                 {/* Subtab Content: Students */}
                 {batchDetailTab === 'students' && (
                   <div className="utc-students-pane">
-                    <div className="utc-table-controls">
-                      <div className="utc-search-box">
+                    <div className="utc-student-search-bar">
+                      <div className="utc-search-field">
+                        <span className="utc-search-field-icon">
+                          <Search size={16} />
+                        </span>
                         <input
                           type="text"
-                          placeholder="🔍 Tìm kiếm sinh viên theo MSSV, Họ tên, Lớp..."
+                          placeholder="Tìm kiếm sinh viên theo MSSV, Họ tên, Lớp..."
                           value={studentSearch}
                           onChange={(e) => setStudentSearch(e.target.value)}
+                          className="utc-search-input"
                         />
+                        {studentSearch && (
+                          <button
+                            type="button"
+                            className="utc-search-clear-btn"
+                            onClick={() => setStudentSearch('')}
+                            aria-label="Xóa từ khóa"
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
                       </div>
+                      <span style={{ fontSize: '0.85rem', color: '#64748b' }}>
+                        Hiển thị <strong>{filteredStudents.length}</strong> / {students.length} sinh viên
+                      </span>
                     </div>
 
                     {studentsLoading ? (
@@ -2232,7 +2554,7 @@ export const BatchesPage: React.FC = () => {
                         <table className="m-stagger utc-modern-table">
                           <thead>
                             <tr>
-                              <th>STT</th>
+                              <th style={{ width: '56px', textAlign: 'center' }}>STT</th>
                               <th>MSSV</th>
                               <th>Họ và Tên</th>
                               <th>Hệ Đào Tạo</th>
@@ -2245,21 +2567,26 @@ export const BatchesPage: React.FC = () => {
                             {filteredStudents.map((st, idx) => {
                               const prof = st.student_profile || {};
                               const fullName = st.full_name || `${st.last_name || ''} ${st.first_name || ''}`.trim() || st.username;
+                              const className =
+                                prof.class_name ||
+                                prof.course_class?.class_name ||
+                                prof.department ||
+                                '—';
                               return (
                                 <tr key={st.id}>
-                                  <td>{idx + 1}</td>
-                                  <td><strong>{prof.registration_no || st.username}</strong></td>
-                                  <td>{fullName}</td>
+                                  <td className="text-center text-muted font-bold">{idx + 1}</td>
+                                  <td className="font-bold font-mono text-blue-700">{prof.registration_no || st.username}</td>
+                                  <td className="font-semibold">{fullName}</td>
                                   <td>
                                     <span className={`utc-badge-edu ${prof.education_program === 'ENGINEER' ? 'edu-ks' : 'edu-cn'}`}>
-                                      {prof.education_program === 'ENGINEER' ? 'Kỹ Sư' : 'Cử Nhân'}
+                                      {prof.education_program === 'ENGINEER' ? 'Kỹ sư' : 'Cử nhân'}
                                     </span>
                                   </td>
-                                  <td>{prof.course_class?.class_name || prof.department || '-'}</td>
-                                  <td>{st.email || '-'}</td>
+                                  <td>{className}</td>
+                                  <td className="text-muted">{st.email || '—'}</td>
                                   <td>
-                                    <span style={{ background: '#f1f5f9', color: '#475569', padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 600 }}>
-                                      🔒 Đã Lưu Trữ
+                                    <span className="utc-pill pill-gray">
+                                      <Lock size={12} /> Đã lưu trữ
                                     </span>
                                   </td>
                                 </tr>
@@ -2282,52 +2609,27 @@ export const BatchesPage: React.FC = () => {
                         <table className="m-stagger utc-modern-table">
                           <thead>
                             <tr>
-                              <th>STT</th>
+                              <th style={{ width: '56px', textAlign: 'center' }}>STT</th>
                               <th>Mã Lớp</th>
                               <th>Tên Lớp Học Phần</th>
                               <th>Hệ Đào Tạo</th>
                               <th>Nhóm Lớp</th>
-                              <th>Số Sinh Viên</th>
-                              <th style={{ textAlign: 'center', width: '90px' }}>Thao tác</th>
+                              <th style={{ textAlign: 'center' }}>Số Sinh Viên</th>
                             </tr>
                           </thead>
                           <tbody>
                             {currentBatchClasses.map((cls, idx) => (
                               <tr key={cls.id}>
-                                <td>{idx + 1}</td>
-                                <td><strong>{cls.class_code}</strong></td>
-                                <td>{cls.class_name}</td>
+                                <td className="text-center text-muted font-bold">{idx + 1}</td>
+                                <td className="font-bold font-mono">{cls.class_code}</td>
+                                <td className="font-semibold">{cls.class_name}</td>
                                 <td>
-                                  <span className={`utc-badge-edu ${cls.education_program === 'ENGINEER' ? 'edu-ks' : 'edu-cn'}`}>
-                                    {cls.education_program === 'ENGINEER' ? 'Kỹ Sư' : 'Cử Nhân'}
+                                  <span className={`utc-badge-edu ${cls.education_program === 'ENGINEER' ? 'edu-ks' : cls.education_program === 'BOTH' ? 'edu-both' : 'edu-cn'}`}>
+                                    {cls.education_program === 'ENGINEER' ? 'Kỹ sư' : cls.education_program === 'BOTH' ? 'Cử nhân & Kỹ sư' : 'Cử nhân'}
                                   </span>
                                 </td>
-                                <td>{cls.class_group || '-'}</td>
-                                <td><strong>{cls.student_count || 0}</strong> sinh viên</td>
-                                <td className="text-center">
-                                  {cls.student_count === 0 ? (
-                                    <button
-                                      type="button"
-                                      className="utc-btn-delete-class"
-                                      style={{
-                                        padding: '4px 10px',
-                                        fontSize: '0.8rem',
-                                        color: '#dc2626',
-                                        backgroundColor: '#fee2e2',
-                                        border: '1px solid #fca5a5',
-                                        borderRadius: '6px',
-                                        cursor: 'pointer',
-                                        fontWeight: 600
-                                      }}
-                                      onClick={() => handleDeleteClass(cls.id, cls.class_code)}
-                                      title="Xóa lớp học phần trống này"
-                                    >
-                                      🗑️ Xóa
-                                    </button>
-                                  ) : (
-                                    <span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>—</span>
-                                  )}
-                                </td>
+                                <td>{cls.class_group || '—'}</td>
+                                <td className="text-center font-bold text-blue-600">{cls.student_count || 0} sinh viên</td>
                               </tr>
                             ))}
                           </tbody>
@@ -2354,8 +2656,14 @@ export const BatchesPage: React.FC = () => {
           });
 
           const totalAssignedSupervisors = departments.reduce((sum, d) => sum + (d.supervisor_count || getSupervisorsForDept(d).length), 0);
-          const pgsTotal = supervisors.filter(s => (s.academic_title || '').toUpperCase().includes('PGS') || (s.academic_title || '').toUpperCase().includes('GS')).length;
-          const tsTotal = supervisors.filter(s => (s.academic_title || '').toUpperCase().includes('TS') && !(s.academic_title || '').toUpperCase().includes('PGS')).length;
+          const pgsTotal = supervisors.filter(s => {
+            const t = (s.academic_title || '').toUpperCase();
+            return t.includes('PGS') || t.includes('GS');
+          }).length;
+          const tsTotal = supervisors.filter(s => {
+            const t = (s.academic_title || '').toUpperCase();
+            return t.includes('TS') && !t.includes('PGS') && !t.includes('GS');
+          }).length;
           const thsTotal = supervisors.filter(s => (s.academic_title || '').toUpperCase().includes('THS')).length;
           const sortedDepts = [...departments].sort((a, b) => (b.supervisor_count || getSupervisorsForDept(b).length) - (a.supervisor_count || getSupervisorsForDept(a).length));
           const largestDept = sortedDepts[0];
@@ -2366,7 +2674,7 @@ export const BatchesPage: React.FC = () => {
               <div className="utc-batches-header-bar">
                 <div className="utc-batches-header-info">
                   <h3>Thiết Lập Quan Hệ Khoa – Bộ Môn – Giảng Viên (Bước 6)</h3>
-                  <p>Quản lý các bộ môn chuyên môn trực thuộc Khoa CNTT phục vụ phân chia đề tài & hội đồng</p>
+                  <p>Quản lý các bộ môn chuyên môn trực thuộc Khoa CNTT phục vụ phân chia đề tài &amp; hội đồng</p>
                 </div>
                 <div className="utc-dept-actions">
                   <button
@@ -2374,21 +2682,21 @@ export const BatchesPage: React.FC = () => {
                     onClick={() => {
                       fetchDepartments();
                       fetchSupervisors();
-                      showToast('✓ Đã cập nhật và đồng bộ dữ liệu bộ môn!', 'info');
+                      notify.info('Đã cập nhật và đồng bộ dữ liệu bộ môn!');
                     }}
                     className="utc-btn-cancel"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                     title="Tải lại danh sách bộ môn & giảng viên"
                   >
-                    <span>🔄</span> Làm Mới
+                    <RefreshCw size={15} />
+                    <span>Làm Mới</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowDeptModal(true)}
                     className="utc-btn-primary"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                   >
-                    <span>➕</span> Thêm Bộ Môn Mới
+                    <Plus size={16} />
+                    <span>Thêm Bộ Môn Mới</span>
                   </button>
                 </div>
               </div>
@@ -2470,8 +2778,14 @@ export const BatchesPage: React.FC = () => {
                     const formattedName = formatDeptName(dept.code, dept.name);
 
                     // Count academic ranks
-                    const pgsCount = deptSupervisors.filter(s => (s.academic_title || '').toUpperCase().includes('PGS') || (s.academic_title || '').toUpperCase().includes('GS')).length;
-                    const tsCount = deptSupervisors.filter(s => (s.academic_title || '').toUpperCase().includes('TS') && !(s.academic_title || '').toUpperCase().includes('PGS')).length;
+                    const pgsCount = deptSupervisors.filter(s => {
+                      const t = (s.academic_title || '').toUpperCase();
+                      return t.includes('PGS') || t.includes('GS');
+                    }).length;
+                    const tsCount = deptSupervisors.filter(s => {
+                      const t = (s.academic_title || '').toUpperCase();
+                      return t.includes('TS') && !t.includes('PGS') && !t.includes('GS');
+                    }).length;
                     const thsCount = deptSupervisors.filter(s => (s.academic_title || '').toUpperCase().includes('THS')).length;
 
                     return (
@@ -2624,36 +2938,44 @@ export const BatchesPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {supervisors.map((s) => (
+                  {supervisors.map((s) => {
+                    const sanitizedTitleClass = (s.academic_title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+                    const areas = Array.isArray((s as any).topic_areas) ? (s as any).topic_areas : [];
+                    return (
                     <tr key={s.id}>
-                      <td className="font-bold">{s.supervisor_id || s.username}</td>
-                      <td>{s.user_full_name}</td>
+                      <td className="font-bold font-mono">{s.supervisor_id || s.username}</td>
+                      <td className="font-semibold">{s.user_full_name}</td>
                       <td>
-                        <span className={`utc-title-badge title-${(s.academic_title || '').toLowerCase()}`}>
+                        <span className={`utc-title-badge title-${sanitizedTitleClass}`}>
                           {s.academic_title || 'ThS'}
                         </span>
                       </td>
                       <td>{formatDepartmentName(s.department_name, s.department_code)}</td>
                       <td style={{ maxWidth: '260px' }}>
-                        {(s as any).topic_areas?.length ? (
-                          (s as any).topic_areas.map((t: string) => (
-                            <span
-                              key={t}
-                              style={{
-                                display: 'inline-block',
-                                margin: '2px 3px 2px 0',
-                                padding: '2px 7px',
-                                borderRadius: '999px',
-                                fontSize: '0.68rem',
-                                fontWeight: 600,
-                                background: '#e0f2fe',
-                                color: '#075985',
-                                border: '1px solid #bae6fd',
-                              }}
-                            >
-                              {t}
-                            </span>
-                          ))
+                        {areas.length ? (
+                          areas.map((t: any, idx: number) => {
+                            const label = typeof t === 'string' ? t : (t?.name || t?.code || '');
+                            const key = typeof t === 'string' ? `${t}-${idx}` : (t?.id ?? idx);
+                            if (!label) return null;
+                            return (
+                              <span
+                                key={key}
+                                style={{
+                                  display: 'inline-block',
+                                  margin: '2px 3px 2px 0',
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 600,
+                                  background: '#e0f2fe',
+                                  color: '#075985',
+                                  border: '1px solid #bae6fd',
+                                }}
+                              >
+                                {label}
+                              </span>
+                            );
+                          })
                         ) : (
                           <span style={{ color: '#94a3b8', fontSize: '0.78rem' }}>Chưa gán</span>
                         )}
@@ -2661,12 +2983,14 @@ export const BatchesPage: React.FC = () => {
                       <td className="text-center font-bold text-emerald-600">x{s.academic_rank_multiplier || 1.0}</td>
                       <td style={{ maxWidth: '250px' }}>{s.research_interest || 'Chưa cập nhật'}</td>
                       <td>
-                        <button onClick={() => handleOpenEditSupervisor(s)} className="utc-btn-sm-edit">
-                          ✏️ Chỉnh sửa
+                        <button type="button" onClick={() => handleOpenEditSupervisor(s)} className="utc-btn-sm-edit">
+                          <Pencil size={13} />
+                          <span>Chỉnh sửa</span>
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -2674,43 +2998,110 @@ export const BatchesPage: React.FC = () => {
         )}
 
         {/* MODAL: SELECT SUPERVISORS FOR THE CURRENT BATCH */}
-        {showSupervisorPicker && selectedBatchId && (
-          <div className="utc-modal-backdrop">
-            <div className="utc-modal-card" style={{ maxWidth: '760px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-              <div className="utc-modal-head" style={{ flexShrink: 0 }}>
+        {showSupervisorPicker && selectedBatchId && (() => {
+          const q = supervisorPickerSearch.trim().toLowerCase();
+          const filteredPickerSupervisors = supervisors.filter((sup) => {
+            if (supervisorPickerDept !== 'ALL') {
+              const deptCode = (sup.department_code || '').toUpperCase();
+              const deptId = String(sup.department_obj || '');
+              if (deptCode !== supervisorPickerDept && deptId !== supervisorPickerDept) return false;
+            }
+            if (!q) return true;
+            return (
+              (sup.user_full_name || sup.username || '').toLowerCase().includes(q) ||
+              (sup.supervisor_id || '').toLowerCase().includes(q) ||
+              (sup.department_name || '').toLowerCase().includes(q)
+            );
+          });
+          return (
+          <div
+            className="utc-modal-backdrop"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !savingSupervisors) setShowSupervisorPicker(false);
+            }}
+          >
+            <div className="utc-modal-card" style={{ maxWidth: '760px', maxHeight: '88dvh' }}>
+              <div className="utc-modal-head">
                 <div>
-                  <h4>👨‍🏫 Chọn Giảng Viên Vào Đợt ĐATN</h4>
-                  <p style={{ margin: '0.25rem 0 0', color: '#64748b', fontSize: '0.85rem' }}>
+                  <h4>Chọn Giảng Viên Vào Đợt ĐATN</h4>
+                  <p className="utc-classes-subtitle">
                     {currBatch?.batch_code} — {currBatch?.batch_name}
                   </p>
                 </div>
-                <button onClick={() => setShowSupervisorPicker(false)} className="utc-btn-close">✕</button>
+                <button
+                  type="button"
+                  onClick={() => setShowSupervisorPicker(false)}
+                  className="utc-btn-close"
+                  aria-label="Đóng"
+                >
+                  <X size={18} />
+                </button>
               </div>
-              <div style={{ padding: '1rem 1.25rem', overflowY: 'auto', flex: 1, minHeight: 0 }}>
+              <div className="utc-modal-body" style={{ padding: '1rem 1.25rem' }}>
                 {supervisors.length > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '0.85rem' }}>
-                    <span style={{ color: '#64748b', fontSize: '0.85rem', fontWeight: 600 }}>
-                      {selectedSupervisorIds.length}/{supervisors.length} giảng viên đã chọn
-                    </span>
-                    <button
-                      type="button"
-                      className="utc-btn-outline"
-                      onClick={() => {
-                        const allSelected = selectedSupervisorIds.length === supervisors.length;
-                        setSelectedSupervisorIds(allSelected ? [] : supervisors.map((supervisor) => supervisor.id));
-                      }}
-                    >
-                      {selectedSupervisorIds.length === supervisors.length
-                        ? '☐ Bỏ chọn tất cả'
-                        : '☑ Chọn tất cả giảng viên'}
-                    </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '0.25rem' }}>
+                    <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
+                      <div className="utc-search-field" style={{ flex: '1 1 240px', maxWidth: 'none' }}>
+                        <span className="utc-search-field-icon">
+                          <Search size={15} />
+                        </span>
+                        <input
+                          type="text"
+                          placeholder="Tìm giảng viên theo tên, mã GV..."
+                          value={supervisorPickerSearch}
+                          onChange={(e) => setSupervisorPickerSearch(e.target.value)}
+                          className="utc-search-input"
+                        />
+                        {supervisorPickerSearch && (
+                          <button
+                            type="button"
+                            className="utc-search-clear-btn"
+                            onClick={() => setSupervisorPickerSearch('')}
+                            aria-label="Xóa tìm kiếm"
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
+                      <select
+                        className="utc-batch-dropdown"
+                        value={supervisorPickerDept}
+                        onChange={(e) => setSupervisorPickerDept(e.target.value)}
+                      >
+                        <option value="ALL">Tất cả bộ môn</option>
+                        {departments.map((d) => (
+                          <option key={d.id} value={d.code}>{formatDeptName(d.code, d.name)} ({d.code})</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                      <span style={{ color: '#64748b', fontSize: '0.84rem', fontWeight: 600 }}>
+                        {selectedSupervisorIds.length}/{supervisors.length} giảng viên đã chọn
+                      </span>
+                      <button
+                        type="button"
+                        className="utc-btn-outline utc-btn-sm"
+                        onClick={() => {
+                          const allSelected = selectedSupervisorIds.length === supervisors.length;
+                          setSelectedSupervisorIds(allSelected ? [] : supervisors.map((supervisor) => supervisor.id));
+                        }}
+                      >
+                        {selectedSupervisorIds.length === supervisors.length
+                          ? 'Bỏ chọn tất cả'
+                          : 'Chọn tất cả giảng viên'}
+                      </button>
+                    </div>
                   </div>
                 )}
-                {supervisors.length === 0 ? (
-                  <div className="utc-empty-box">Chưa có giảng viên đang hoạt động để lựa chọn.</div>
+                {filteredPickerSupervisors.length === 0 ? (
+                  <div className="utc-empty-box">
+                    {supervisors.length === 0
+                      ? 'Chưa có giảng viên đang hoạt động để lựa chọn.'
+                      : 'Không tìm thấy giảng viên phù hợp với bộ lọc.'}
+                  </div>
                 ) : (
-                  <div style={{ display: 'grid', gap: '0.6rem' }}>
-                    {supervisors.map((supervisor) => {
+                  <div style={{ display: 'grid', gap: '0.55rem' }}>
+                    {filteredPickerSupervisors.map((supervisor) => {
                       const checked = selectedSupervisorIds.includes(supervisor.id);
                       return (
                         <label
@@ -2719,27 +3110,30 @@ export const BatchesPage: React.FC = () => {
                             display: 'flex',
                             alignItems: 'center',
                             gap: '0.75rem',
-                            padding: '0.75rem 1rem',
+                            padding: '0.7rem 0.95rem',
                             border: `1px solid ${checked ? '#38bdf8' : '#e2e8f0'}`,
                             borderRadius: '10px',
                             background: checked ? '#f0f9ff' : '#fff',
                             cursor: 'pointer',
-                            transition: 'all 0.15s ease'
+                            transition: 'all 0.15s ease',
                           }}
                         >
                           <input
                             type="checkbox"
                             checked={checked}
-                            onChange={() => setSelectedSupervisorIds((current) =>
-                              checked
-                                ? current.filter((id) => id !== supervisor.id)
-                                : [...current, supervisor.id]
-                            )}
+                            onChange={() =>
+                              setSelectedSupervisorIds((current) =>
+                                checked
+                                  ? current.filter((id) => id !== supervisor.id)
+                                  : [...current, supervisor.id]
+                              )
+                            }
                             style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#0284c7' }}
                           />
-                          <div style={{ flex: 1 }}>
-                            <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#0f172a' }}>
-                              {supervisor.academic_title ? `${supervisor.academic_title} ` : ''}{supervisor.user_full_name || supervisor.username}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#0f172a' }}>
+                              {supervisor.academic_title ? `${supervisor.academic_title} ` : ''}
+                              {supervisor.user_full_name || supervisor.username}
                             </div>
                             <div style={{ color: '#64748b', fontSize: '0.8rem', marginTop: '0.15rem' }}>
                               {supervisor.supervisor_id} · {formatDepartmentName(supervisor.department_name, supervisor.department_code)}
@@ -2751,153 +3145,165 @@ export const BatchesPage: React.FC = () => {
                   </div>
                 )}
               </div>
-              <div className="utc-modal-foot" style={{
-                marginTop: 0,
-                padding: '1rem 1.5rem',
-                background: '#f8fafc',
-                borderTop: '1px solid #e2e8f0',
-                display: 'flex',
-                justifyContent: 'flex-end',
-                alignItems: 'center',
-                gap: '0.75rem',
-                flexShrink: 0
-              }}>
-                <span style={{ marginRight: 'auto', color: '#475569', fontWeight: 600, fontSize: '0.88rem' }}>
+              <div className="utc-modal-foot">
+                <span style={{ marginRight: 'auto', color: '#475569', fontWeight: 600, fontSize: '0.86rem' }}>
                   Đã chọn: <strong style={{ color: '#0284c7' }}>{selectedSupervisorIds.length}</strong> giảng viên
                 </span>
-                <button type="button" onClick={() => setShowSupervisorPicker(false)} className="utc-btn-cancel">Hủy</button>
+                <button type="button" onClick={() => setShowSupervisorPicker(false)} className="utc-btn-cancel" disabled={savingSupervisors}>
+                  Hủy
+                </button>
                 <button
                   type="button"
                   onClick={handleSaveBatchSupervisors}
                   className="utc-btn-primary"
                   disabled={savingSupervisors || selectedSupervisorIds.length === 0}
-                  style={{ minWidth: '160px', justifyContent: 'center' }}
+                  style={{ minWidth: '170px' }}
                 >
                   {savingSupervisors ? <><span className="m-spinner" aria-hidden="true" /> Đang lưu...</> : 'Lưu Giảng Viên Vào Đợt'}
                 </button>
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* MODAL 1: CREATE BATCH */}
         {showCreateModal && (
-          <div className="utc-modal-backdrop">
+          <div
+            className="utc-modal-backdrop"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !creatingBatch) setShowCreateModal(false);
+            }}
+          >
             <div className="utc-modal-card">
               <div className="utc-modal-head">
-                <h4>➕ Tạo Đợt Đồ Án Tốt Nghiệp Mới</h4>
-                <button onClick={() => setShowCreateModal(false)} className="utc-btn-close">✕</button>
+                <h4>Tạo Đợt Đồ Án Tốt Nghiệp Mới</h4>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  className="utc-btn-close"
+                  disabled={creatingBatch}
+                  aria-label="Đóng"
+                >
+                  <X size={18} />
+                </button>
               </div>
               <form onSubmit={handleCreateBatch}>
-                <div className="utc-form-group">
-                  <label>Mã Đợt Đồ Án (Batch Code):</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="VD: 2026-DOT1-CNTT"
-                    value={newBatchCode}
-                    onChange={(e) => setNewBatchCode(e.target.value)}
-                    className="utc-input"
-                  />
-                </div>
-
-                <div className="utc-form-group">
-                  <label>Tên Đợt Đồ Án:</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="VD: Đồ án tốt nghiệp Học kỳ 2 Năm 2025-2026"
-                    value={newBatchName}
-                    onChange={(e) => setNewBatchName(e.target.value)}
-                    className="utc-input"
-                  />
-                </div>
-
-                <div className="utc-form-group">
-                  <label>Chương Trình Đào Tạo (Nút quyết định quy trình):</label>
-                  <div className="utc-radio-group">
-                    <label className={`utc-radio-card ${newProgramType === 'BACHELOR' ? 'active' : ''}`}>
-                      <input
-                        type="radio"
-                        name="prog"
-                        value="BACHELOR"
-                        checked={newProgramType === 'BACHELOR'}
-                        onChange={() => setNewProgramType('BACHELOR')}
-                      />
-                      <div>
-                        <strong>🎓 Cử Nhân (Bachelor)</strong>
-                        <p>Quy chuẩn đồ án cử nhân, không bắt buộc GVHD học vị TS.</p>
-                      </div>
-                    </label>
-
-                    <label className={`utc-radio-card ${newProgramType === 'ENGINEER' ? 'active' : ''}`}>
-                      <input
-                        type="radio"
-                        name="prog"
-                        value="ENGINEER"
-                        checked={newProgramType === 'ENGINEER'}
-                        onChange={() => setNewProgramType('ENGINEER')}
-                      />
-                      <div>
-                        <strong>⚙️ Kỹ Sư (Engineer)</strong>
-                        <p>Ràng buộc cứng: GVHD bắt buộc phải đạt học vị Tiến sĩ (TS) trở lên.</p>
-                      </div>
-                    </label>
-
-                    <label className={`utc-radio-card ${newProgramType === 'BOTH' ? 'active' : ''}`}>
-                      <input
-                        type="radio"
-                        name="prog"
-                        value="BOTH"
-                        checked={newProgramType === 'BOTH'}
-                        onChange={() => setNewProgramType('BOTH')}
-                      />
-                      <div>
-                        <strong>🔄 Cả Hai (Hỗn hợp)</strong>
-                        <p>Kiểm tra ràng buộc theo từng lớp học phần của sinh viên.</p>
-                      </div>
-                    </label>
-                  </div>
-                </div>
-
-                <div className="utc-create-batch-date-grid">
+                <div className="utc-modal-body">
                   <div className="utc-form-group">
-                    <label>Ngày Bắt Đầu (*):</label>
+                    <label>Mã Đợt Đồ Án (Batch Code):</label>
                     <input
-                      type="date"
+                      type="text"
                       required
-                      min={todayDateInput()}
-                      value={newStartDate}
-                      onChange={(e) => {
-                        const start = e.target.value;
-                        setNewStartDate(start);
-                        const minimumEnd = addDaysToDateInput(start, 50);
-                        if (minimumEnd && (!newEndDate || newEndDate < minimumEnd)) {
-                          setNewEndDate(minimumEnd);
-                        }
-                      }}
+                      placeholder="VD: 2026-DOT1-CNTT"
+                      value={newBatchCode}
+                      onChange={(e) => setNewBatchCode(e.target.value)}
                       className="utc-input"
                     />
                   </div>
+
                   <div className="utc-form-group">
-                    <label>Ngày Kết Thúc Dự Kiến (*):</label>
+                    <label>Tên Đợt Đồ Án:</label>
                     <input
-                      type="date"
+                      type="text"
                       required
-                      min={newStartDate ? addDaysToDateInput(newStartDate, 50) : todayDateInput()}
-                      value={newEndDate}
-                      onChange={(e) => setNewEndDate(e.target.value)}
+                      placeholder="VD: Đồ án tốt nghiệp Học kỳ 2 Năm 2025-2026"
+                      value={newBatchName}
+                      onChange={(e) => setNewBatchName(e.target.value)}
                       className="utc-input"
                     />
-                    <small className="utc-date-help-text">
-                      Tối thiểu 50 ngày sau ngày bắt đầu.
-                    </small>
+                  </div>
+
+                  <div className="utc-form-group">
+                    <label>Chương Trình Đào Tạo (Nút quyết định quy trình):</label>
+                    <div className="utc-radio-group">
+                      <label className={`utc-radio-card ${newProgramType === 'BACHELOR' ? 'active' : ''}`}>
+                        <input
+                          type="radio"
+                          name="prog"
+                          value="BACHELOR"
+                          checked={newProgramType === 'BACHELOR'}
+                          onChange={() => setNewProgramType('BACHELOR')}
+                        />
+                        <div>
+                          <strong>Cử Nhân (Bachelor)</strong>
+                          <p>Quy chuẩn đồ án cử nhân, không bắt buộc GVHD học vị TS.</p>
+                        </div>
+                      </label>
+
+                      <label className={`utc-radio-card ${newProgramType === 'ENGINEER' ? 'active' : ''}`}>
+                        <input
+                          type="radio"
+                          name="prog"
+                          value="ENGINEER"
+                          checked={newProgramType === 'ENGINEER'}
+                          onChange={() => setNewProgramType('ENGINEER')}
+                        />
+                        <div>
+                          <strong>Kỹ Sư (Engineer)</strong>
+                          <p>Ràng buộc cứng: GVHD bắt buộc phải đạt học vị Tiến sĩ (TS) trở lên.</p>
+                        </div>
+                      </label>
+
+                      <label className={`utc-radio-card ${newProgramType === 'BOTH' ? 'active' : ''}`}>
+                        <input
+                          type="radio"
+                          name="prog"
+                          value="BOTH"
+                          checked={newProgramType === 'BOTH'}
+                          onChange={() => setNewProgramType('BOTH')}
+                        />
+                        <div>
+                          <strong>Cả Hai (Hỗn hợp)</strong>
+                          <p>Kiểm tra ràng buộc theo từng lớp học phần của sinh viên.</p>
+                        </div>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="utc-create-batch-date-grid">
+                    <div className="utc-form-group">
+                      <label>Ngày Bắt Đầu (*):</label>
+                      <input
+                        type="date"
+                        required
+                        min={todayDateInput()}
+                        value={newStartDate}
+                        onChange={(e) => {
+                          const start = e.target.value;
+                          setNewStartDate(start);
+                          const minimumEnd = addDaysToDateInput(start, 50);
+                          if (minimumEnd && (!newEndDate || newEndDate < minimumEnd)) {
+                            setNewEndDate(minimumEnd);
+                          }
+                        }}
+                        className="utc-input"
+                      />
+                    </div>
+                    <div className="utc-form-group">
+                      <label>Ngày Kết Thúc Dự Kiến (*):</label>
+                      <input
+                        type="date"
+                        required
+                        min={newStartDate ? addDaysToDateInput(newStartDate, 50) : todayDateInput()}
+                        value={newEndDate}
+                        onChange={(e) => setNewEndDate(e.target.value)}
+                        className="utc-input"
+                      />
+                      <small className="utc-date-help-text">
+                        Tối thiểu 50 ngày sau ngày bắt đầu.
+                      </small>
+                    </div>
                   </div>
                 </div>
 
                 <div className="utc-modal-foot">
-                  <button type="button" onClick={() => setShowCreateModal(false)} className="utc-btn-cancel">Hủy</button>
-                  <button type="submit" className="utc-btn-primary">Khởi Tạo Đợt</button>
+                  <button type="button" onClick={() => setShowCreateModal(false)} className="utc-btn-cancel" disabled={creatingBatch}>
+                    Hủy
+                  </button>
+                  <button type="submit" className="utc-btn-primary" disabled={creatingBatch}>
+                    {creatingBatch ? <><span className="m-spinner" aria-hidden="true" /> Đang tạo...</> : 'Khởi Tạo Đợt'}
+                  </button>
                 </div>
               </form>
             </div>
@@ -2906,69 +3312,87 @@ export const BatchesPage: React.FC = () => {
 
         {/* MODAL 1B: EDIT BATCH */}
         {editingBatch && (
-          <div className="utc-modal-backdrop">
+          <div
+            className="utc-modal-backdrop"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !editBatchSaving) setEditingBatch(null);
+            }}
+          >
             <div className="utc-modal-card">
               <div className="utc-modal-head">
-                <h4>✏️ Chỉnh Sửa Đợt Đồ Án: {editingBatch.batch_code}</h4>
-                <button onClick={() => setEditingBatch(null)} className="utc-btn-close">✕</button>
+                <h4>Chỉnh Sửa Đợt Đồ Án: {editingBatch.batch_code}</h4>
+                <button
+                  type="button"
+                  onClick={() => setEditingBatch(null)}
+                  className="utc-btn-close"
+                  disabled={editBatchSaving}
+                  aria-label="Đóng"
+                >
+                  <X size={18} />
+                </button>
               </div>
               <form onSubmit={handleSaveEditBatch}>
-                <div className="utc-form-group">
-                  <label>Mã Đợt Đồ Án:</label>
-                  <input
-                    type="text"
-                    required
-                    value={editBatchCode}
-                    onChange={(e) => setEditBatchCode(e.target.value)}
-                    className="utc-input"
-                  />
-                </div>
-                <div className="utc-form-group">
-                  <label>Tên Đợt Đồ Án:</label>
-                  <input
-                    type="text"
-                    required
-                    value={editBatchName}
-                    onChange={(e) => setEditBatchName(e.target.value)}
-                    className="utc-input"
-                  />
-                </div>
-                <div className="utc-form-group">
-                  <label>Chương Trình Đào Tạo:</label>
-                  <select
-                    value={editProgramType}
-                    onChange={(e) => setEditProgramType(e.target.value as 'BACHELOR' | 'ENGINEER' | 'BOTH')}
-                    className="utc-input"
-                  >
-                    <option value="BACHELOR">🎓 Cử nhân (Bachelor)</option>
-                    <option value="ENGINEER">⚙️ Kỹ sư (Engineer)</option>
-                    <option value="BOTH">🔄 Cả Cử nhân &amp; Kỹ sư</option>
-                  </select>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                <div className="utc-modal-body">
                   <div className="utc-form-group">
-                    <label>Ngày Bắt Đầu:</label>
+                    <label>Mã Đợt Đồ Án:</label>
                     <input
-                      type="date"
-                      value={editStartDate}
-                      onChange={(e) => setEditStartDate(e.target.value)}
+                      type="text"
+                      required
+                      value={editBatchCode}
+                      onChange={(e) => setEditBatchCode(e.target.value)}
                       className="utc-input"
                     />
                   </div>
                   <div className="utc-form-group">
-                    <label>Ngày Kết Thúc:</label>
+                    <label>Tên Đợt Đồ Án:</label>
                     <input
-                      type="date"
-                      value={editEndDate}
-                      onChange={(e) => setEditEndDate(e.target.value)}
+                      type="text"
+                      required
+                      value={editBatchName}
+                      onChange={(e) => setEditBatchName(e.target.value)}
                       className="utc-input"
                     />
+                  </div>
+                  <div className="utc-form-group">
+                    <label>Chương Trình Đào Tạo:</label>
+                    <select
+                      value={editProgramType}
+                      onChange={(e) => setEditProgramType(e.target.value as 'BACHELOR' | 'ENGINEER' | 'BOTH')}
+                      className="utc-input"
+                    >
+                      <option value="BACHELOR">Cử nhân (Bachelor)</option>
+                      <option value="ENGINEER">Kỹ sư (Engineer)</option>
+                      <option value="BOTH">Cả Cử nhân &amp; Kỹ sư</option>
+                    </select>
+                  </div>
+                  <div className="utc-create-batch-date-grid">
+                    <div className="utc-form-group">
+                      <label>Ngày Bắt Đầu:</label>
+                      <input
+                        type="date"
+                        value={editStartDate}
+                        onChange={(e) => setEditStartDate(e.target.value)}
+                        className="utc-input"
+                      />
+                    </div>
+                    <div className="utc-form-group">
+                      <label>Ngày Kết Thúc:</label>
+                      <input
+                        type="date"
+                        min={editStartDate ? addDaysToDateInput(editStartDate, 50) : undefined}
+                        value={editEndDate}
+                        onChange={(e) => setEditEndDate(e.target.value)}
+                        className="utc-input"
+                      />
+                    </div>
                   </div>
                 </div>
                 <div className="utc-modal-foot">
-                  <button type="button" onClick={() => setEditingBatch(null)} className="utc-btn-cancel">Hủy</button>
+                  <button type="button" onClick={() => setEditingBatch(null)} className="utc-btn-cancel" disabled={editBatchSaving}>
+                    Hủy
+                  </button>
                   <button type="submit" disabled={editBatchSaving} className="utc-btn-primary">
-                    {editBatchSaving ? <><span className="m-spinner" aria-hidden="true" /> Đang lưu...</> : '💾 Lưu Thay Đổi'}
+                    {editBatchSaving ? <><span className="m-spinner" aria-hidden="true" /> Đang lưu...</> : <><Save size={15} /> Lưu Thay Đổi</>}
                   </button>
                 </div>
               </form>
@@ -2978,25 +3402,45 @@ export const BatchesPage: React.FC = () => {
 
         {/* MODAL 2: IMPORT EXCEL */}
         {showImportModal && (
-          <div className="utc-modal-backdrop">
-            <div className="utc-modal-card" style={{ maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}>
-              <div className="utc-modal-head" style={{ padding: '0.8rem 1.5rem', flexShrink: 0 }}>
-                <h4 style={{ margin: 0, fontSize: '1.05rem' }}>📊 Import Danh Sách Sinh Viên Theo File Excel UTC</h4>
-                <button onClick={() => setShowImportModal(false)} className="utc-btn-close">✕</button>
+          <div
+            className="utc-modal-backdrop"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !importing) {
+                setShowImportModal(false);
+                setImportFile(null);
+                setImportResult(null);
+              }
+            }}
+          >
+            <div className="utc-modal-card" style={{ maxHeight: '88dvh' }}>
+              <div className="utc-modal-head">
+                <h4>Import Danh Sách Sinh Viên Theo File Excel UTC</h4>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowImportModal(false);
+                    setImportFile(null);
+                    setImportResult(null);
+                  }}
+                  className="utc-btn-close"
+                  disabled={importing}
+                  aria-label="Đóng"
+                >
+                  <X size={18} />
+                </button>
               </div>
-              <form onSubmit={handleImportExcel} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
-                <div style={{ flex: 1, overflowY: 'auto', padding: '0.25rem 0' }}>
-                  <div className="utc-form-group" style={{ padding: '0.35rem 1.5rem', marginBottom: 0 }}>
-                    <label style={{ fontSize: '0.82rem' }}>Chọn Đợt Đồ Án áp dụng:</label>
+              <form onSubmit={handleImportExcel}>
+                <div className="utc-modal-body" style={{ gap: '0.85rem' }}>
+                  <div className="utc-form-group">
+                    <label>Chọn Đợt Đồ Án áp dụng:</label>
                     <select
                       className="utc-input"
                       value={selectedBatchId || ''}
                       onChange={(e) => setSelectedBatchId(Number(e.target.value))}
                       required
-                      style={{ padding: '0.45rem 0.75rem', fontSize: '0.85rem' }}
                     >
-                      <option value="">-- Chọn đợt --</option>
-                      {batches.map((b) => (
+                      <option value="">-- Chọn đợt đang mở --</option>
+                      {activeBatches.map((b) => (
                         <option key={b.id} value={b.id}>
                           {b.batch_code} - {b.batch_name} ({b.program_type})
                         </option>
@@ -3004,44 +3448,35 @@ export const BatchesPage: React.FC = () => {
                     </select>
                   </div>
 
-                  <div className="utc-form-group" style={{ padding: '0.35rem 1.5rem', marginBottom: 0 }}>
-                    <label style={{ fontSize: '0.82rem' }}>Chọn File Excel (.xlsx):</label>
+                  <div className="utc-form-group">
+                    <label>Chọn File Excel (.xlsx):</label>
                     <input
                       type="file"
                       accept=".xlsx, .xls"
                       required
                       onChange={(e) => setImportFile(e.target.files ? e.target.files[0] : null)}
                       className="utc-input"
-                      style={{ padding: '0.4rem 0.75rem', fontSize: '0.82rem' }}
                     />
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.25rem', flexWrap: 'wrap', gap: '0.25rem' }}>
-                      <small style={{ color: '#64748b', fontSize: '0.75rem' }}>
-                        Hỗ trợ file xuất từ Cổng UTC hoặc nút "Export Sinh Viên".
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.25rem', flexWrap: 'wrap', gap: '0.35rem' }}>
+                      <small>
+                        Hỗ trợ file xuất từ Cổng UTC hoặc nút &quot;Export Sinh Viên&quot;.
                       </small>
                       <button
                         type="button"
                         onClick={handleDownloadSampleRoster}
-                        style={{
-                          padding: '0.25rem 0.65rem',
-                          borderRadius: 6,
-                          border: '1px dashed #0284c7',
-                          background: '#f0f9ff',
-                          color: '#075985',
-                          fontSize: '0.75rem',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                        }}
+                        className="utc-btn-outline utc-btn-sm"
                       >
-                        📥 Tải file mẫu test (216 SV)
+                        <Download size={13} />
+                        <span>Tải file mẫu test (216 SV)</span>
                       </button>
                     </div>
                   </div>
 
                   {/* Cơ chế thiết lập mật khẩu tự động cho SV vừa import */}
-                  <div className="utc-form-group" style={{ padding: '0.35rem 1.5rem', marginBottom: 0 }}>
-                    <label style={{ fontSize: '0.82rem' }}>🔐 Mật khẩu đăng nhập cho sinh viên vừa import:</label>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.82rem' }}>
+                  <div className="utc-form-group">
+                    <label>Mật khẩu đăng nhập cho sinh viên vừa import:</label>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.84rem', fontWeight: 500 }}>
                         <input
                           type="radio"
                           name="importPwdStrategy"
@@ -3062,10 +3497,10 @@ export const BatchesPage: React.FC = () => {
                           value={importFixedPassword}
                           onChange={(e) => setImportFixedPassword(e.target.value)}
                           placeholder="Password@123"
-                          style={{ marginLeft: '1.25rem', width: 'calc(100% - 1.25rem)', padding: '0.4rem 0.6rem', fontSize: '0.82rem' }}
+                          style={{ marginLeft: '1.25rem', width: 'calc(100% - 1.25rem)' }}
                         />
                       )}
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.82rem' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.84rem', fontWeight: 500 }}>
                         <input
                           type="radio"
                           name="importPwdStrategy"
@@ -3076,7 +3511,7 @@ export const BatchesPage: React.FC = () => {
                           <strong>Mật khẩu = Mã sinh viên (MSSV)</strong>
                         </span>
                       </label>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.82rem' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.84rem', fontWeight: 500 }}>
                         <input
                           type="radio"
                           name="importPwdStrategy"
@@ -3091,18 +3526,18 @@ export const BatchesPage: React.FC = () => {
                   </div>
 
                   {importResult && importResult.success === false ? (
-                    <div className="utc-alert-box" style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '0.65rem 0.85rem', borderRadius: 8, margin: '0.4rem 1.5rem' }}>
+                    <div className="utc-alert-box" style={{ background: '#fef2f2', border: '1px solid #fecaca' }}>
                       <strong style={{ color: '#b91c1c', fontSize: '0.85rem', display: 'block', marginBottom: '0.25rem' }}>
-                        ❌ Không thể import danh sách:
+                        Không thể import danh sách:
                       </strong>
-                      <div style={{ color: '#991b1b', fontSize: '0.8rem', lineHeight: 1.45 }}>
+                      <div style={{ color: '#991b1b', fontSize: '0.82rem', lineHeight: 1.45 }}>
                         {importResult.detail || importResult.error || 'Dữ liệu file Excel không phù hợp với cấu hình đợt đồ án.'}
                       </div>
                     </div>
                   ) : importResult && (
-                    <div className="utc-alert-box" style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '0.65rem 0.85rem', borderRadius: 8, margin: '0.4rem 1.5rem' }}>
+                    <div className="utc-alert-box" style={{ background: '#ecfdf5', border: '1px solid #a7f3d0' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.35rem' }}>
-                        <strong style={{ color: '#065f46', fontSize: '0.85rem' }}>✅ Kết quả import Excel:</strong>
+                        <strong style={{ color: '#065f46', fontSize: '0.85rem' }}>Kết quả import Excel:</strong>
                         <div style={{ display: 'flex', gap: '0.6rem', fontSize: '0.8rem', flexWrap: 'wrap' }}>
                           <span>Tổng: <strong>{importResult.total}</strong></span>
                           <span style={{ color: '#059669' }}>Mới: <strong>{importResult.created}</strong></span>
@@ -3111,8 +3546,8 @@ export const BatchesPage: React.FC = () => {
                         </div>
                       </div>
                       {importResult.errors && importResult.errors.length > 0 && (
-                        <div style={{ marginTop: '0.35rem', maxHeight: '70px', overflowY: 'auto', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 4, padding: '0.35rem', fontSize: '0.74rem', color: '#92400e' }}>
-                          <strong>⚠️ Chi tiết cảnh báo ({importResult.errors.length}):</strong>
+                        <div style={{ marginTop: '0.4rem', maxHeight: '85px', overflowY: 'auto', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '0.4rem', fontSize: '0.76rem', color: '#92400e' }}>
+                          <strong>Chi tiết cảnh báo ({importResult.errors.length}):</strong>
                           <ul style={{ margin: '0.2rem 0 0 1rem', padding: 0 }}>
                             {importResult.errors.slice(0, 10).map((errItem: string, idx: number) => (
                               <li key={idx}>{errItem}</li>
@@ -3122,25 +3557,25 @@ export const BatchesPage: React.FC = () => {
                         </div>
                       )}
                       {importResult.created_accounts && importResult.created_accounts.length > 0 && (
-                        <div style={{ marginTop: '0.4rem', maxHeight: '100px', overflowY: 'auto', background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: 4, padding: '0.35rem', fontSize: '0.75rem' }}>
-                          <strong style={{ color: '#075985', fontSize: '0.75rem' }}>🔑 Tài khoản đăng nhập đã tạo ({importResult.created_accounts.length}):</strong>
-                          <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '0.2rem' }}>
+                        <div style={{ marginTop: '0.45rem', maxHeight: '110px', overflow: 'auto', background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: 6, padding: '0.4rem', fontSize: '0.76rem' }}>
+                          <strong style={{ color: '#075985', fontSize: '0.76rem' }}>Tài khoản đăng nhập đã tạo ({importResult.created_accounts.length}):</strong>
+                          <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '0.25rem' }}>
                             <thead>
                               <tr style={{ background: '#e0f2fe', color: '#075985', position: 'sticky', top: 0 }}>
-                                <th style={{ textAlign: 'left', padding: '0.2rem' }}>MSSV</th>
-                                <th style={{ textAlign: 'left', padding: '0.2rem' }}>Họ tên</th>
-                                <th style={{ textAlign: 'left', padding: '0.2rem' }}>Mật khẩu</th>
-                                <th style={{ textAlign: 'left', padding: '0.2rem' }}>Trạng thái</th>
+                                <th style={{ textAlign: 'left', padding: '0.22rem' }}>MSSV</th>
+                                <th style={{ textAlign: 'left', padding: '0.22rem' }}>Họ tên</th>
+                                <th style={{ textAlign: 'left', padding: '0.22rem' }}>Mật khẩu</th>
+                                <th style={{ textAlign: 'left', padding: '0.22rem' }}>Trạng thái</th>
                               </tr>
                             </thead>
                             <tbody>
                               {importResult.created_accounts.slice(0, 50).map((acc: any, idx: number) => (
                                 <tr key={idx} style={{ borderTop: '1px solid #e0f2fe' }}>
-                                  <td style={{ padding: '0.2rem', fontWeight: 700, color: '#0c4a6e' }}>{acc.username}</td>
-                                  <td style={{ padding: '0.2rem' }}>{acc.full_name}</td>
-                                  <td style={{ padding: '0.2rem', fontFamily: 'monospace', color: '#b45309' }}>{acc.plain_password}</td>
-                                  <td style={{ padding: '0.2rem' }}>
-                                    {acc.status === 'created' ? '🆕 Tạo mới' : '♻️ Cập nhật'}
+                                  <td style={{ padding: '0.22rem', fontWeight: 700, color: '#0c4a6e' }}>{acc.username}</td>
+                                  <td style={{ padding: '0.22rem' }}>{acc.full_name}</td>
+                                  <td style={{ padding: '0.22rem', fontFamily: 'monospace', color: '#b45309' }}>{acc.plain_password}</td>
+                                  <td style={{ padding: '0.22rem' }}>
+                                    {acc.status === 'created' ? 'Tạo mới' : 'Cập nhật'}
                                   </td>
                                 </tr>
                               ))}
@@ -3151,28 +3586,42 @@ export const BatchesPage: React.FC = () => {
                           )}
                         </div>
                       )}
-                      <div style={{ marginTop: '0.35rem', display: 'flex', justifyContent: 'flex-end' }}>
+                      <div style={{ marginTop: '0.45rem', display: 'flex', justifyContent: 'flex-end' }}>
                         <button
                           type="button"
-                          className="utc-btn-primary"
-                          style={{ fontSize: '0.75rem', padding: '0.25rem 0.65rem' }}
+                          className="utc-btn-primary utc-btn-sm"
                           onClick={() => {
                             setShowImportModal(false);
+                            setImportFile(null);
+                            setImportResult(null);
                             const b = batches.find((x) => x.id === selectedBatchId);
-                            if (b) handleOpenStudentsModal(b);
+                            if (b && !showBatchConfigModal) handleOpenStudentsModal(b);
+                            else setBatchDetailTab('students');
                           }}
                         >
-                          👥 Xem danh sách sinh viên đợt
+                          <Users size={13} />
+                          <span>Xem danh sách sinh viên đợt</span>
                         </button>
                       </div>
                     </div>
                   )}
                 </div>
 
-                <div className="utc-modal-foot" style={{ padding: '0.75rem 1.5rem', margin: 0, flexShrink: 0 }}>
-                  <button type="button" onClick={() => setShowImportModal(false)} className="utc-btn-cancel" style={{ padding: '0.45rem 1rem', fontSize: '0.85rem' }}>Đóng</button>
-                  <button type="submit" disabled={importing} className="utc-btn-emerald" style={{ padding: '0.45rem 1rem', fontSize: '0.85rem' }}>
-                    {importing ? <><span className="m-spinner" aria-hidden="true" /> Đang phân tích & import...</> : 'Bắt Đầu Import'}
+                <div className="utc-modal-foot">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowImportModal(false);
+                      setImportFile(null);
+                      setImportResult(null);
+                    }}
+                    className="utc-btn-cancel"
+                    disabled={importing}
+                  >
+                    Đóng
+                  </button>
+                  <button type="submit" disabled={importing} className="utc-btn-emerald">
+                    {importing ? <><span className="m-spinner" aria-hidden="true" /> Đang phân tích &amp; import...</> : 'Bắt Đầu Import'}
                   </button>
                 </div>
               </form>
@@ -3182,31 +3631,36 @@ export const BatchesPage: React.FC = () => {
 
         {/* MODAL 3: MANUAL ADD STUDENT FORM */}
         {showAddStudentModal && (
-          <div className="utc-modal-backdrop">
-            <div className="utc-modal-card" style={{ maxWidth: '580px' }}>
+          <div
+            className="utc-modal-backdrop"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !addLoading) setShowAddStudentModal(false);
+            }}
+          >
+            <div className="utc-modal-card" style={{ maxWidth: '600px' }}>
               <div className="utc-modal-head">
-                <h4>👤➕ Thêm Sinh Viên Thủ Công Vào Đợt ĐATN</h4>
+                <h4>Thêm Sinh Viên Thủ Công Vào Đợt ĐATN</h4>
                 <button
                   type="button"
                   onClick={() => setShowAddStudentModal(false)}
                   className="utc-btn-close"
+                  disabled={addLoading}
+                  aria-label="Đóng"
                 >
-                  ✕
+                  <X size={18} />
                 </button>
               </div>
 
               <form onSubmit={handleAddStudentSubmit}>
-                <div style={{ padding: '1.25rem' }}>
+                <div className="utc-modal-body">
                   {addError && (
-                    <div style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid #f87171', padding: '0.65rem 0.9rem', borderRadius: 8, marginBottom: '1rem', fontSize: '0.88rem' }}>
-                      ❌ {addError}
-                    </div>
+                    <div className="utc-error-alert">{addError}</div>
                   )}
 
                   {/* Required Fields: MSSV & Họ và Tên */}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.3fr', gap: '0.85rem', marginBottom: '0.9rem' }}>
-                    <div>
-                      <label style={{ display: 'block', fontWeight: 700, fontSize: '0.85rem', color: '#1e293b', marginBottom: 4 }}>
+                  <div className="utc-form-grid-2">
+                    <div className="utc-form-group">
+                      <label>
                         Mã Sinh Viên (MSSV) <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <input
@@ -3233,14 +3687,14 @@ export const BatchesPage: React.FC = () => {
                         autoFocus
                       />
                       {addTouched.mssv && addErrors.mssv && (
-                        <span style={{ color: '#dc2626', fontSize: '0.78rem', display: 'block', marginTop: 3 }}>
-                          ❌ {addErrors.mssv}
+                        <span style={{ color: '#dc2626', fontSize: '0.78rem' }}>
+                          {addErrors.mssv}
                         </span>
                       )}
                     </div>
 
-                    <div>
-                      <label style={{ display: 'block', fontWeight: 700, fontSize: '0.85rem', color: '#1e293b', marginBottom: 4 }}>
+                    <div className="utc-form-group">
+                      <label>
                         Họ và Tên <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <input
@@ -3263,17 +3717,17 @@ export const BatchesPage: React.FC = () => {
                         style={addTouched.fullName && addErrors.fullName ? { borderColor: '#dc2626' } : undefined}
                       />
                       {addTouched.fullName && addErrors.fullName && (
-                        <span style={{ color: '#dc2626', fontSize: '0.78rem', display: 'block', marginTop: 3 }}>
-                          ❌ {addErrors.fullName}
+                        <span style={{ color: '#dc2626', fontSize: '0.78rem' }}>
+                          {addErrors.fullName}
                         </span>
                       )}
                     </div>
                   </div>
 
                   {/* Program & Major Selection */}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem', marginBottom: '0.9rem' }}>
-                    <div>
-                      <label style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', color: '#1e293b', marginBottom: 4 }}>
+                  <div className="utc-form-grid-2">
+                    <div className="utc-form-group">
+                      <label>
                         Hệ đào tạo <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <select
@@ -3281,32 +3735,28 @@ export const BatchesPage: React.FC = () => {
                         value={addEduProgram}
                         onChange={(e) => setAddEduProgram(e.target.value as 'BACHELOR' | 'ENGINEER')}
                       >
-                        <option value="BACHELOR">🎓 Cử nhân (Bachelor)</option>
-                        <option value="ENGINEER">⚙️ Kỹ sư (Engineer)</option>
+                        <option value="BACHELOR">Cử nhân (Bachelor)</option>
+                        <option value="ENGINEER">Kỹ sư (Engineer)</option>
                       </select>
                     </div>
 
-                    <div>
-                      <label style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', color: '#1e293b', marginBottom: 4 }}>
-                        Ngành đào tạo
-                      </label>
+                    <div className="utc-form-group">
+                      <label>Ngành đào tạo</label>
                       <select
                         className="utc-input"
                         value={addMajor}
                         onChange={(e) => setAddMajor(e.target.value as 'CNTT' | 'KHMT')}
                       >
-                        <option value="CNTT">💻 Công nghệ thông tin</option>
-                        <option value="KHMT">🧠 Khoa học máy tính</option>
+                        <option value="CNTT">Công nghệ thông tin</option>
+                        <option value="KHMT">Khoa học máy tính</option>
                       </select>
                     </div>
                   </div>
 
                   {/* Class Selection */}
-                  <div style={{ marginBottom: '0.9rem' }}>
-                    <label style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', color: '#1e293b', marginBottom: 4 }}>
-                      Lớp sinh hoạt / Lớp học phần
-                    </label>
-                    <div style={{ display: 'grid', gridTemplateColumns: currentBatchClasses.length ? '1.2fr 1fr' : '1fr', gap: '0.5rem' }}>
+                  <div className="utc-form-group">
+                    <label>Lớp sinh hoạt / Lớp học phần</label>
+                    <div className={currentBatchClasses.length ? 'utc-form-grid-2' : undefined}>
                       {currentBatchClasses.length > 0 && (
                         <select
                           className="utc-input"
@@ -3317,7 +3767,7 @@ export const BatchesPage: React.FC = () => {
                             const found = currentBatchClasses.find((c) => c.id === cid);
                             if (found) {
                               setAddClassName(found.class_name);
-                              setAddEduProgram(found.education_program as any || addEduProgram);
+                              setAddEduProgram((found.education_program as any) || addEduProgram);
                             }
                           }}
                         >
@@ -3340,11 +3790,9 @@ export const BatchesPage: React.FC = () => {
                   </div>
 
                   {/* Email & Phone */}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '0.85rem', marginBottom: '0.5rem' }}>
-                    <div>
-                      <label style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', color: '#1e293b', marginBottom: 4 }}>
-                        Email sinh viên
-                      </label>
+                  <div className="utc-form-grid-2">
+                    <div className="utc-form-group">
+                      <label>Email sinh viên</label>
                       <input
                         type="email"
                         placeholder="vd: 201200021@sv.utc.edu.vn"
@@ -3364,16 +3812,14 @@ export const BatchesPage: React.FC = () => {
                         style={addTouched.email && addErrors.email ? { borderColor: '#dc2626' } : undefined}
                       />
                       {addTouched.email && addErrors.email && (
-                        <span style={{ color: '#dc2626', fontSize: '0.78rem', display: 'block', marginTop: 3 }}>
-                          ❌ {addErrors.email}
+                        <span style={{ color: '#dc2626', fontSize: '0.78rem' }}>
+                          {addErrors.email}
                         </span>
                       )}
                     </div>
 
-                    <div>
-                      <label style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', color: '#1e293b', marginBottom: 4 }}>
-                        Số điện thoại
-                      </label>
+                    <div className="utc-form-group">
+                      <label>Số điện thoại</label>
                       <input
                         type="text"
                         placeholder="vd: 0912345678"
@@ -3393,15 +3839,15 @@ export const BatchesPage: React.FC = () => {
                         style={addTouched.phone && addErrors.phone ? { borderColor: '#dc2626' } : undefined}
                       />
                       {addTouched.phone && addErrors.phone && (
-                        <span style={{ color: '#dc2626', fontSize: '0.78rem', display: 'block', marginTop: 3 }}>
-                          ❌ {addErrors.phone}
+                        <span style={{ color: '#dc2626', fontSize: '0.78rem' }}>
+                          {addErrors.phone}
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <div style={{ background: '#f8fafc', padding: '0.75rem', borderRadius: 8, fontSize: '0.8rem', color: '#64748b', marginTop: '0.75rem' }}>
-                    💡 <strong>Ghi chú:</strong> Mật khẩu ban đầu mặc định là <code>Sv@123456</code> (hoặc MSSV). Sinh viên có thể đổi mật khẩu sau khi đăng nhập vào hệ thống.
+                  <div style={{ background: '#f8fafc', padding: '0.75rem 0.9rem', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: '0.82rem', color: '#475569' }}>
+                    <strong>Ghi chú:</strong> Mật khẩu khởi tạo mặc định là <code>Sv@123456</code>. Sinh viên có thể đổi mật khẩu sau khi đăng nhập.
                   </div>
                 </div>
 
@@ -3429,48 +3875,67 @@ export const BatchesPage: React.FC = () => {
 
         {/* MODAL 4: CREATE DEPARTMENT */}
         {showDeptModal && (
-          <div className="utc-modal-backdrop">
+          <div
+            className="utc-modal-backdrop"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !savingDept) setShowDeptModal(false);
+            }}
+          >
             <div className="utc-modal-card">
               <div className="utc-modal-head">
-                <h4>🏢 Thêm Bộ Môn Chuyên Môn Trực Thuộc Khoa CNTT</h4>
-                <button onClick={() => setShowDeptModal(false)} className="utc-btn-close">✕</button>
+                <h4>Thêm Bộ Môn Chuyên Môn Trực Thuộc Khoa CNTT</h4>
+                <button
+                  type="button"
+                  onClick={() => setShowDeptModal(false)}
+                  className="utc-btn-close"
+                  disabled={savingDept}
+                  aria-label="Đóng"
+                >
+                  <X size={18} />
+                </button>
               </div>
               <form onSubmit={handleCreateDepartment}>
-                <div className="utc-form-group">
-                  <label>Mã Bộ Môn:</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="VD: CNPM, MHTTT, KHMT, HTTT"
-                    value={deptCode}
-                    onChange={(e) => setDeptCode(e.target.value)}
-                    className="utc-input"
-                  />
-                </div>
-                <div className="utc-form-group">
-                  <label>Tên Bộ Môn:</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="VD: Bộ môn Công nghệ Phần mềm"
-                    value={deptName}
-                    onChange={(e) => setDeptName(e.target.value)}
-                    className="utc-input"
-                  />
-                </div>
-                <div className="utc-form-group">
-                  <label>Mô tả chuyên môn:</label>
-                  <textarea
-                    rows={3}
-                    placeholder="Mô tả các hướng nghiên cứu trọng tâm..."
-                    value={deptDesc}
-                    onChange={(e) => setDeptDesc(e.target.value)}
-                    className="utc-input"
-                  />
+                <div className="utc-modal-body">
+                  <div className="utc-form-group">
+                    <label>Mã Bộ Môn:</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="VD: CNPM, MHTTT, KHMT, HTTT"
+                      value={deptCode}
+                      onChange={(e) => setDeptCode(e.target.value)}
+                      className="utc-input"
+                    />
+                  </div>
+                  <div className="utc-form-group">
+                    <label>Tên Bộ Môn:</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="VD: Bộ môn Công nghệ Phần mềm"
+                      value={deptName}
+                      onChange={(e) => setDeptName(e.target.value)}
+                      className="utc-input"
+                    />
+                  </div>
+                  <div className="utc-form-group">
+                    <label>Mô tả chuyên môn:</label>
+                    <textarea
+                      rows={3}
+                      placeholder="Mô tả các hướng nghiên cứu trọng tâm..."
+                      value={deptDesc}
+                      onChange={(e) => setDeptDesc(e.target.value)}
+                      className="utc-input"
+                    />
+                  </div>
                 </div>
                 <div className="utc-modal-foot">
-                  <button type="button" onClick={() => setShowDeptModal(false)} className="utc-btn-cancel">Hủy</button>
-                  <button type="submit" className="utc-btn-primary">Lưu Bộ Môn</button>
+                  <button type="button" onClick={() => setShowDeptModal(false)} className="utc-btn-cancel" disabled={savingDept}>
+                    Hủy
+                  </button>
+                  <button type="submit" className="utc-btn-primary" disabled={savingDept}>
+                    {savingDept ? <><span className="m-spinner" aria-hidden="true" /> Đang lưu...</> : 'Lưu Bộ Môn'}
+                  </button>
                 </div>
               </form>
             </div>
@@ -3479,45 +3944,64 @@ export const BatchesPage: React.FC = () => {
 
         {/* MODAL: EDIT DEPARTMENT */}
         {editingDept && (
-          <div className="utc-modal-backdrop" onClick={() => setEditingDept(null)}>
-            <div className="utc-modal-card" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="utc-modal-backdrop"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !savingEditDept) setEditingDept(null);
+            }}
+          >
+            <div className="utc-modal-card">
               <div className="utc-modal-head">
-                <h4>✏️ Chỉnh Sửa Bộ Môn: {formatDeptName(editingDept.code, editingDept.name)}</h4>
-                <button onClick={() => setEditingDept(null)} className="utc-btn-close">✕</button>
+                <h4>Chỉnh Sửa Bộ Môn: {formatDeptName(editingDept.code, editingDept.name)}</h4>
+                <button
+                  type="button"
+                  onClick={() => setEditingDept(null)}
+                  className="utc-btn-close"
+                  disabled={savingEditDept}
+                  aria-label="Đóng"
+                >
+                  <X size={18} />
+                </button>
               </div>
               <form onSubmit={handleSaveEditDept}>
-                <div className="utc-form-group">
-                  <label>Mã Bộ Môn:</label>
-                  <input
-                    type="text"
-                    required
-                    value={editDeptCode}
-                    onChange={(e) => setEditDeptCode(e.target.value)}
-                    className="utc-input"
-                  />
-                </div>
-                <div className="utc-form-group">
-                  <label>Tên Bộ Môn:</label>
-                  <input
-                    type="text"
-                    required
-                    value={editDeptName}
-                    onChange={(e) => setEditDeptName(e.target.value)}
-                    className="utc-input"
-                  />
-                </div>
-                <div className="utc-form-group">
-                  <label>Mô tả chuyên môn:</label>
-                  <textarea
-                    rows={3}
-                    value={editDeptDesc}
-                    onChange={(e) => setEditDeptDesc(e.target.value)}
-                    className="utc-input"
-                  />
+                <div className="utc-modal-body">
+                  <div className="utc-form-group">
+                    <label>Mã Bộ Môn:</label>
+                    <input
+                      type="text"
+                      required
+                      value={editDeptCode}
+                      onChange={(e) => setEditDeptCode(e.target.value)}
+                      className="utc-input"
+                    />
+                  </div>
+                  <div className="utc-form-group">
+                    <label>Tên Bộ Môn:</label>
+                    <input
+                      type="text"
+                      required
+                      value={editDeptName}
+                      onChange={(e) => setEditDeptName(e.target.value)}
+                      className="utc-input"
+                    />
+                  </div>
+                  <div className="utc-form-group">
+                    <label>Mô tả chuyên môn:</label>
+                    <textarea
+                      rows={3}
+                      value={editDeptDesc}
+                      onChange={(e) => setEditDeptDesc(e.target.value)}
+                      className="utc-input"
+                    />
+                  </div>
                 </div>
                 <div className="utc-modal-foot">
-                  <button type="button" onClick={() => setEditingDept(null)} className="utc-btn-cancel">Hủy</button>
-                  <button type="submit" className="utc-btn-primary">Lưu Thay Đổi</button>
+                  <button type="button" onClick={() => setEditingDept(null)} className="utc-btn-cancel" disabled={savingEditDept}>
+                    Hủy
+                  </button>
+                  <button type="submit" className="utc-btn-primary" disabled={savingEditDept}>
+                    {savingEditDept ? <><span className="m-spinner" aria-hidden="true" /> Đang lưu...</> : <><Save size={15} /> Lưu Thay Đổi</>}
+                  </button>
                 </div>
               </form>
             </div>
@@ -3526,14 +4010,15 @@ export const BatchesPage: React.FC = () => {
 
         {/* MODAL: VIEW LECTURERS OF DEPARTMENT */}
         {selectedDeptForSupervisors && (() => {
-          const activeDeptSupervisors = getSupervisorsForDept(selectedDeptForSupervisors);
+          const liveDept = departments.find((d) => d.id === selectedDeptForSupervisors.id) || selectedDeptForSupervisors;
+          const activeDeptSupervisors = getSupervisorsForDept(liveDept);
           const filteredDeptSupervisors = activeDeptSupervisors.filter((s) => {
             if (deptSupervisorTitleFilter === 'GS_PGS') {
               const t = (s.academic_title || '').toUpperCase();
               if (!t.includes('PGS') && !t.includes('GS')) return false;
             } else if (deptSupervisorTitleFilter === 'TS') {
               const t = (s.academic_title || '').toUpperCase();
-              if (!t.includes('TS') || t.includes('PGS')) return false;
+              if (!t.includes('TS') || t.includes('PGS') || t.includes('GS')) return false;
             } else if (deptSupervisorTitleFilter === 'THS') {
               const t = (s.academic_title || '').toUpperCase();
               if (!t.includes('THS')) return false;
@@ -3552,21 +4037,26 @@ export const BatchesPage: React.FC = () => {
           });
 
           return (
-            <div className="utc-dept-modal-backdrop" onClick={() => setSelectedDeptForSupervisors(null)}>
-              <div className="utc-dept-modal-container" onClick={(e) => e.stopPropagation()}>
+            <div
+              className="utc-dept-modal-backdrop"
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget) setSelectedDeptForSupervisors(null);
+              }}
+            >
+              <div className="utc-dept-modal-container">
                 {/* Header */}
                 <div className="utc-dept-modal-header">
                   <div className="utc-dept-modal-title-group">
                     <div className="utc-dept-modal-badge-row">
                       <span className="utc-dept-modal-code-badge">
-                        {selectedDeptForSupervisors.code}
+                        {liveDept.code}
                       </span>
                       <span style={{ fontSize: '0.8rem', opacity: 0.9 }}>
                         Khoa Công nghệ Thông tin - UTC
                       </span>
                     </div>
                     <h3 className="utc-dept-modal-title">
-                      Danh Sách Giảng Viên — {formatDeptName(selectedDeptForSupervisors.code, selectedDeptForSupervisors.name)}
+                      Danh Sách Giảng Viên — {formatDeptName(liveDept.code, liveDept.name)}
                     </h3>
                     <p className="utc-dept-modal-subtitle">
                       Tổng số {activeDeptSupervisors.length} giảng viên đang công tác và tham gia hướng dẫn đồ án tốt nghiệp
@@ -3577,15 +4067,16 @@ export const BatchesPage: React.FC = () => {
                     onClick={() => setSelectedDeptForSupervisors(null)}
                     className="utc-dept-modal-close-btn"
                     title="Đóng"
+                    aria-label="Đóng"
                   >
-                    ✕
+                    <X size={18} />
                   </button>
                 </div>
 
                 {/* Sub Toolbar: Search + Title Filters + Actions */}
                 <div className="utc-dept-modal-toolbar">
                   <div className="utc-dept-search-box" style={{ maxWidth: '340px' }}>
-                    <span className="utc-dept-search-icon">🔍</span>
+                    <span className="utc-dept-search-icon"><Search size={15} /></span>
                     <input
                       type="text"
                       placeholder="Tìm tên GV, mã GV, email, SĐT, hướng NC..."
@@ -3607,14 +4098,20 @@ export const BatchesPage: React.FC = () => {
                       className={`utc-dept-filter-pill ${deptSupervisorTitleFilter === 'GS_PGS' ? 'active' : ''}`}
                       onClick={() => setDeptSupervisorTitleFilter('GS_PGS')}
                     >
-                      GS / PGS ({activeDeptSupervisors.filter(s => (s.academic_title || '').toUpperCase().includes('PGS') || (s.academic_title || '').toUpperCase().includes('GS')).length})
+                      GS / PGS ({activeDeptSupervisors.filter(s => {
+                        const t = (s.academic_title || '').toUpperCase();
+                        return t.includes('PGS') || t.includes('GS');
+                      }).length})
                     </button>
                     <button
                       type="button"
                       className={`utc-dept-filter-pill ${deptSupervisorTitleFilter === 'TS' ? 'active' : ''}`}
                       onClick={() => setDeptSupervisorTitleFilter('TS')}
                     >
-                      Tiến sĩ ({activeDeptSupervisors.filter(s => (s.academic_title || '').toUpperCase().includes('TS') && !(s.academic_title || '').toUpperCase().includes('PGS')).length})
+                      Tiến sĩ ({activeDeptSupervisors.filter(s => {
+                        const t = (s.academic_title || '').toUpperCase();
+                        return t.includes('TS') && !t.includes('PGS') && !t.includes('GS');
+                      }).length})
                     </button>
                     <button
                       type="button"
@@ -3625,23 +4122,23 @@ export const BatchesPage: React.FC = () => {
                     </button>
                   </div>
 
-                  <div style={{ display: 'flex', gap: '8px' }}>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     <button
                       type="button"
-                      onClick={() => exportDeptSupervisorsToCSV(selectedDeptForSupervisors, filteredDeptSupervisors)}
-                      className="utc-btn-cancel"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', padding: '0.45rem 0.8rem' }}
+                      onClick={() => exportDeptSupervisorsToCSV(liveDept, filteredDeptSupervisors)}
+                      className="utc-btn-cancel utc-btn-sm"
                       title="Xuất file CSV danh sách giảng viên"
                     >
-                      <span>📥</span> Xuất Excel
+                      <Download size={14} />
+                      <span>Xuất CSV</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleOpenAssignSupervisor(selectedDeptForSupervisors)}
-                      className="utc-btn-primary"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', padding: '0.45rem 0.8rem' }}
+                      onClick={() => handleOpenAssignSupervisor(liveDept)}
+                      className="utc-btn-primary utc-btn-sm"
                     >
-                      <span>➕</span> Gán Giảng Viên
+                      <Plus size={14} />
+                      <span>Gán Giảng Viên</span>
                     </button>
                   </div>
                 </div>
@@ -3650,10 +4147,9 @@ export const BatchesPage: React.FC = () => {
                 <div className="utc-dept-modal-body">
                   {filteredDeptSupervisors.length === 0 ? (
                     <div className="utc-dept-empty-box">
-                      <div className="utc-dept-empty-icon">🧑‍🏫</div>
                       <div className="utc-dept-empty-title">
                         {activeDeptSupervisors.length === 0
-                          ? `Bộ môn "${formatDeptName(selectedDeptForSupervisors.code, selectedDeptForSupervisors.name)}" hiện chưa có giảng viên nào.`
+                          ? `Bộ môn "${formatDeptName(liveDept.code, liveDept.name)}" hiện chưa có giảng viên nào.`
                           : 'Không tìm thấy giảng viên nào khớp với bộ lọc tìm kiếm.'}
                       </div>
                       <p className="utc-dept-empty-desc">
@@ -3664,102 +4160,106 @@ export const BatchesPage: React.FC = () => {
                       {activeDeptSupervisors.length === 0 && (
                         <button
                           type="button"
-                          onClick={() => handleOpenAssignSupervisor(selectedDeptForSupervisors)}
+                          onClick={() => handleOpenAssignSupervisor(liveDept)}
                           className="utc-btn-primary"
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', margin: '0 auto' }}
+                          style={{ margin: '0 auto' }}
                         >
-                          <span>➕</span> Gán Giảng Viên Vào Bộ Môn Ngay
+                          <Plus size={16} />
+                          <span>Gán Giảng Viên Vào Bộ Môn Ngay</span>
                         </button>
                       )}
                     </div>
                   ) : (
-                    <table className="m-stagger utc-dept-sup-table">
-                      <thead>
-                        <tr>
-                          <th style={{ width: '50px' }}>STT</th>
-                          <th>Giảng Viên</th>
-                          <th style={{ width: '130px' }}>Học Vị</th>
-                          <th>Thông Tin Liên Hệ</th>
-                          <th style={{ width: '130px' }}>Hệ Số Capacity</th>
-                          <th>Hướng Nghiên Cứu</th>
-                          <th style={{ width: '100px', textAlign: 'center' }}>Thao Tác</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredDeptSupervisors.map((s, idx) => {
-                          const titleUpper = (s.academic_title || '').toUpperCase();
-                          let tagClass = 'tag-ths';
-                          if (titleUpper.includes('PGS') || titleUpper.includes('GS')) tagClass = 'tag-pgs';
-                          else if (titleUpper.includes('TS')) tagClass = 'tag-ts';
+                    <div className="utc-table-container">
+                      <table className="m-stagger utc-dept-sup-table">
+                        <thead>
+                          <tr>
+                            <th style={{ width: '50px' }}>STT</th>
+                            <th>Giảng Viên</th>
+                            <th style={{ width: '130px' }}>Học Vị</th>
+                            <th>Thông Tin Liên Hệ</th>
+                            <th style={{ width: '130px' }}>Hệ Số Capacity</th>
+                            <th>Hướng Nghiên Cứu</th>
+                            <th style={{ width: '100px', textAlign: 'center' }}>Thao Tác</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredDeptSupervisors.map((s, idx) => {
+                            const titleUpper = (s.academic_title || '').toUpperCase();
+                            let tagClass = 'tag-ths';
+                            if (titleUpper.includes('PGS') || titleUpper.includes('GS')) tagClass = 'tag-pgs';
+                            else if (titleUpper.includes('TS')) tagClass = 'tag-ts';
 
-                          const colors = ['#0284c7', '#7c3aed', '#059669', '#d97706', '#ec4899'];
-                          const initial = (s.user_full_name || s.username || '').split(' ').pop()?.[0] || 'G';
+                            const colors = ['#0284c7', '#7c3aed', '#059669', '#d97706', '#ec4899'];
+                            const initial = (s.user_full_name || s.username || '').split(' ').pop()?.[0] || 'G';
 
-                          return (
-                            <tr key={s.id || idx}>
-                              <td style={{ color: '#64748b', fontWeight: 600 }}>{idx + 1}</td>
-                              <td>
-                                <div className="utc-sup-name-cell">
-                                  <div
-                                    className="utc-sup-avatar-circle"
-                                    style={{ background: colors[idx % colors.length] }}
-                                  >
-                                    {initial}
+                            return (
+                              <tr key={s.id || idx}>
+                                <td style={{ color: '#64748b', fontWeight: 600 }}>{idx + 1}</td>
+                                <td>
+                                  <div className="utc-sup-name-cell">
+                                    <div
+                                      className="utc-sup-avatar-circle"
+                                      style={{ background: colors[idx % colors.length] }}
+                                    >
+                                      {initial}
+                                    </div>
+                                    <div className="utc-sup-name-info">
+                                      <span className="utc-sup-fullname">{s.user_full_name || s.username}</span>
+                                      <span className="utc-sup-code">Mã GV: {s.supervisor_id || 'N/A'}</span>
+                                    </div>
                                   </div>
-                                  <div className="utc-sup-name-info">
-                                    <span className="utc-sup-fullname">{s.user_full_name || s.username}</span>
-                                    <span className="utc-sup-code">Mã GV: {s.supervisor_id || 'N/A'}</span>
-                                  </div>
-                                </div>
-                              </td>
-                              <td>
-                                <span className={`utc-academic-tag ${tagClass}`}>
-                                  {s.academic_title || 'ThS'}
-                                </span>
-                              </td>
-                              <td>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '0.8rem' }}>
-                                  {(s as any).email && (
-                                    <span style={{ color: '#0284c7' }}>
-                                      ✉️ {(s as any).email}
-                                    </span>
-                                  )}
-                                  <span style={{ color: '#64748b' }}>
-                                    📞 {s.phone_number || 'Chưa cập nhật'}
+                                </td>
+                                <td>
+                                  <span className={`utc-academic-tag ${tagClass}`}>
+                                    {s.academic_title || 'ThS'}
                                   </span>
-                                </div>
-                              </td>
-                              <td>
-                                <span style={{ fontWeight: 700, color: '#0f172a', background: '#f1f5f9', padding: '3px 8px', borderRadius: '6px' }}>
-                                  {s.academic_rank_multiplier ? `${s.academic_rank_multiplier}x` : '1.0x'}
-                                </span>
-                              </td>
-                              <td>
-                                <div style={{ maxWidth: '240px', fontSize: '0.8rem', color: '#475569' }}>
-                                  {s.research_interest ? (
-                                    <span title={s.research_interest}>
-                                      {s.research_interest.length > 50 ? `${s.research_interest.slice(0, 50)}...` : s.research_interest}
+                                </td>
+                                <td>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '0.8rem' }}>
+                                    {(s as any).email && (
+                                      <span style={{ color: '#0284c7', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                        <Mail size={12} /> {(s as any).email}
+                                      </span>
+                                    )}
+                                    <span style={{ color: '#64748b', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                      <Phone size={12} /> {s.phone_number || 'Chưa cập nhật'}
                                     </span>
-                                  ) : (
-                                    <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>Chưa cập nhật</span>
-                                  )}
-                                </div>
-                              </td>
-                              <td style={{ textAlign: 'center' }}>
-                                <button
-                                  type="button"
-                                  className="utc-dept-icon-btn"
-                                  onClick={() => handleOpenEditSupervisor(s)}
-                                  title="Chỉnh sửa học vị, hệ số và chuyên ngành của GV"
-                                >
-                                  ✏️
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                                  </div>
+                                </td>
+                                <td>
+                                  <span style={{ fontWeight: 700, color: '#0f172a', background: '#f1f5f9', padding: '3px 8px', borderRadius: '6px' }}>
+                                    {s.academic_rank_multiplier ? `${s.academic_rank_multiplier}x` : '1.0x'}
+                                  </span>
+                                </td>
+                                <td>
+                                  <div style={{ maxWidth: '240px', fontSize: '0.8rem', color: '#475569' }}>
+                                    {s.research_interest ? (
+                                      <span title={s.research_interest}>
+                                        {s.research_interest.length > 50 ? `${s.research_interest.slice(0, 50)}...` : s.research_interest}
+                                      </span>
+                                    ) : (
+                                      <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>Chưa cập nhật</span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td style={{ textAlign: 'center' }}>
+                                  <button
+                                    type="button"
+                                    className="utc-dept-icon-btn"
+                                    onClick={() => handleOpenEditSupervisor(s)}
+                                    title="Chỉnh sửa học vị, hệ số và chuyên ngành của GV"
+                                    aria-label={`Chỉnh sửa ${s.user_full_name || s.username}`}
+                                  >
+                                    <Pencil size={14} />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
                 </div>
 
@@ -3783,37 +4283,54 @@ export const BatchesPage: React.FC = () => {
 
         {/* MODAL: ASSIGN SUPERVISOR TO DEPARTMENT */}
         {showAssignSupervisorModal && targetDeptForAssign && (
-          <div className="utc-modal-backdrop" onClick={() => setShowAssignSupervisorModal(false)}>
-            <div className="utc-modal-card" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="utc-modal-backdrop"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !assigningLoading) setShowAssignSupervisorModal(false);
+            }}
+          >
+            <div className="utc-modal-card">
               <div className="utc-modal-head">
-                <h4>➕ Gán Giảng Viên Vào {formatDeptName(targetDeptForAssign.code, targetDeptForAssign.name)}</h4>
-                <button onClick={() => setShowAssignSupervisorModal(false)} className="utc-btn-close">✕</button>
+                <h4>Gán Giảng Viên Vào {formatDeptName(targetDeptForAssign.code, targetDeptForAssign.name)}</h4>
+                <button
+                  type="button"
+                  onClick={() => setShowAssignSupervisorModal(false)}
+                  className="utc-btn-close"
+                  disabled={assigningLoading}
+                  aria-label="Đóng"
+                >
+                  <X size={18} />
+                </button>
               </div>
               <form onSubmit={handleSaveAssignSupervisor}>
-                <div className="utc-form-group">
-                  <label>Chọn Giảng Viên:</label>
-                  <select
-                    required
-                    value={selectedAssignSupervisorId}
-                    onChange={(e) => setSelectedAssignSupervisorId(e.target.value ? Number(e.target.value) : '')}
-                    className="utc-input"
-                  >
-                    <option value="">-- Chọn giảng viên từ danh sách toàn khoa --</option>
-                    {supervisors.map((s) => {
-                      const curDeptName = formatDepartmentName(s.department_name || departments.find(d => d.id === s.department_obj)?.name, s.department_code);
-                      return (
-                        <option key={s.id} value={s.id}>
-                          {s.academic_title || 'ThS'} {s.user_full_name || s.username} ({s.supervisor_id}) — [Hiện tại: {curDeptName}]
-                        </option>
-                      );
-                    })}
-                  </select>
+                <div className="utc-modal-body">
+                  <div className="utc-form-group">
+                    <label>Chọn Giảng Viên:</label>
+                    <select
+                      required
+                      value={selectedAssignSupervisorId}
+                      onChange={(e) => setSelectedAssignSupervisorId(e.target.value ? Number(e.target.value) : '')}
+                      className="utc-input"
+                    >
+                      <option value="">-- Chọn giảng viên từ danh sách toàn khoa --</option>
+                      {supervisors.map((s) => {
+                        const curDeptName = formatDepartmentName(s.department_name || departments.find(d => d.id === s.department_obj)?.name, s.department_code);
+                        return (
+                          <option key={s.id} value={s.id}>
+                            {s.academic_title || 'ThS'} {s.user_full_name || s.username} ({s.supervisor_id}) — [Hiện tại: {curDeptName}]
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  <p style={{ fontSize: '0.82rem', color: '#64748b', margin: 0 }}>
+                    * Lưu ý: Giảng viên được chọn sẽ được phân công trực thuộc Bộ môn <strong>{formatDeptName(targetDeptForAssign.code, targetDeptForAssign.name)} ({targetDeptForAssign.code})</strong>.
+                  </p>
                 </div>
-                <p style={{ fontSize: '0.82rem', color: '#64748b', margin: '0.5rem 0 1rem 0' }}>
-                  * Lưu ý: Giảng viên được chọn sẽ được phân công trực thuộc Bộ môn <strong>{formatDeptName(targetDeptForAssign.code, targetDeptForAssign.name)} ({targetDeptForAssign.code})</strong>.
-                </p>
                 <div className="utc-modal-foot">
-                  <button type="button" onClick={() => setShowAssignSupervisorModal(false)} className="utc-btn-cancel">Hủy</button>
+                  <button type="button" onClick={() => setShowAssignSupervisorModal(false)} className="utc-btn-cancel" disabled={assigningLoading}>
+                    Hủy
+                  </button>
                   <button type="submit" className="utc-btn-primary" disabled={assigningLoading || !selectedAssignSupervisorId}>
                     {assigningLoading ? <><span className="m-spinner" aria-hidden="true" /> Đang lưu...</> : 'Xác Nhận Gán'}
                   </button>
@@ -3825,132 +4342,150 @@ export const BatchesPage: React.FC = () => {
 
         {/* MODAL 5: EDIT SUPERVISOR */}
         {editingSupervisor && (
-          <div className="utc-modal-backdrop">
+          <div
+            className="utc-modal-backdrop"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !savingSupervisor) setEditingSupervisor(null);
+            }}
+          >
             <div className="utc-modal-card">
               <div className="utc-modal-head">
-                <h4>✏️ Cập Nhật Hồ Sơ Giảng Viên: {editingSupervisor.user_full_name}</h4>
-                <button onClick={() => setEditingSupervisor(null)} className="utc-btn-close">✕</button>
+                <h4>Cập Nhật Hồ Sơ Giảng Viên: {editingSupervisor.user_full_name}</h4>
+                <button
+                  type="button"
+                  onClick={() => setEditingSupervisor(null)}
+                  className="utc-btn-close"
+                  disabled={savingSupervisor}
+                  aria-label="Đóng"
+                >
+                  <X size={18} />
+                </button>
               </div>
               <form onSubmit={handleSaveSupervisor}>
-                <div className="utc-form-group">
-                  <label>Học vị / Học hàm:</label>
-                  <select
-                    className="utc-input"
-                    value={supTitle}
-                    onChange={(e) => {
-                      const t = e.target.value;
-                      setSupTitle(t);
-                      if (t === 'GS.TS') setSupMultiplier(2.0);
-                      else if (t === 'PGS.TS') setSupMultiplier(1.5);
-                      else if (t === 'TS') setSupMultiplier(1.2);
-                      else setSupMultiplier(1.0);
-                    }}
-                  >
-                    <option value="ThS">ThS - Thạc sĩ (Hệ số x1.0)</option>
-                    <option value="TS">TS - Tiến sĩ (Hệ số x1.2 - Đủ chuẩn Kỹ sư)</option>
-                    <option value="PGS.TS">PGS.TS - Phó Giáo sư (Hệ số x1.5 - Đủ chuẩn Kỹ sư)</option>
-                    <option value="GS.TS">GS.TS - Giáo sư (Hệ số x2.0 - Đủ chuẩn Kỹ sư)</option>
-                  </select>
-                </div>
-
-                <div className="utc-form-group">
-                  <label>Bộ Môn Chuyên Môn:</label>
-                  <select
-                    className="utc-input"
-                    value={supDeptId}
-                    onChange={(e) => setSupDeptId(e.target.value ? Number(e.target.value) : '')}
-                  >
-                    <option value="">-- Chưa gán bộ môn --</option>
-                    {departments.map((d) => (
-                      <option key={d.id} value={d.id}>{formatDepartmentName(d.name, d.code)} ({d.code})</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="utc-form-group">
-                  <label>Hệ số Capacity (Tự động nhân với chỉ tiêu cơ sở):</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0.5"
-                    max="5.0"
-                    value={supMultiplier}
-                    onChange={(e) => setSupMultiplier(parseFloat(e.target.value) || 1.0)}
-                    className="utc-input"
-                  />
-                  <small style={{ color: '#64748b' }}>
-                    Chỉ tiêu tối đa của GV = Base Quota * Hệ số ({supMultiplier}).
-                  </small>
-                </div>
-
-                <div className="utc-form-group">
-                  <label>Chuyên ngành / Hướng nghiên cứu được phép hướng dẫn:</label>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
-                      gap: '6px',
-                      maxHeight: '180px',
-                      overflowY: 'auto',
-                      padding: '10px',
-                      border: '1px solid #cbd5e1',
-                      borderRadius: '10px',
-                      background: '#f8fafc',
-                    }}
-                  >
-                    {topicAreas.length === 0 ? (
-                      <span style={{ color: '#64748b', fontSize: '0.82rem' }}>
-                        Chưa có chuyên ngành nào trong hệ thống.
-                      </span>
-                    ) : (
-                      topicAreas.map((t) => (
-                        <label
-                          key={t.id}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            fontSize: '0.82rem',
-                            color: '#334155',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={supTopicAreaIds.includes(t.id)}
-                            onChange={(e) =>
-                              setSupTopicAreaIds((prev) =>
-                                e.target.checked
-                                  ? [...prev, t.id]
-                                  : prev.filter((id) => id !== t.id)
-                              )
-                            }
-                          />
-                          <span>{t.name}</span>
-                        </label>
-                      ))
-                    )}
+                <div className="utc-modal-body">
+                  <div className="utc-form-group">
+                    <label>Học vị / Học hàm:</label>
+                    <select
+                      className="utc-input"
+                      value={supTitle}
+                      onChange={(e) => {
+                        const t = e.target.value;
+                        setSupTitle(t);
+                        if (t === 'GS.TS') setSupMultiplier(2.0);
+                        else if (t === 'PGS.TS') setSupMultiplier(1.5);
+                        else if (t === 'TS') setSupMultiplier(1.2);
+                        else setSupMultiplier(1.0);
+                      }}
+                    >
+                      <option value="ThS">ThS - Thạc sĩ (Hệ số x1.0)</option>
+                      <option value="TS">TS - Tiến sĩ (Hệ số x1.2 - Đủ chuẩn Kỹ sư)</option>
+                      <option value="PGS.TS">PGS.TS - Phó Giáo sư (Hệ số x1.5 - Đủ chuẩn Kỹ sư)</option>
+                      <option value="GS.TS">GS.TS - Giáo sư (Hệ số x2.0 - Đủ chuẩn Kỹ sư)</option>
+                    </select>
                   </div>
-                  <small style={{ color: '#64748b' }}>
-                    Chuyên ngành đã gán sẽ được dùng để lọc & đề xuất giảng viên cho sinh viên khi họ
-                    chọn hướng nghiên cứu.
-                  </small>
-                </div>
 
-                <div className="utc-form-group">
-                  <label>Hướng nghiên cứu chuyên sâu:</label>
-                  <textarea
-                    rows={3}
-                    value={supInterest}
-                    onChange={(e) => setSupInterest(e.target.value)}
-                    placeholder="VD: Trí tuệ nhân tạo, Big Data, Phát triển phần mềm doanh nghiệp..."
-                    className="utc-input"
-                  />
+                  <div className="utc-form-group">
+                    <label>Bộ Môn Chuyên Môn:</label>
+                    <select
+                      className="utc-input"
+                      value={supDeptId}
+                      onChange={(e) => setSupDeptId(e.target.value ? Number(e.target.value) : '')}
+                    >
+                      <option value="">-- Chưa gán bộ môn --</option>
+                      {departments.map((d) => (
+                        <option key={d.id} value={d.id}>{formatDepartmentName(d.name, d.code)} ({d.code})</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="utc-form-group">
+                    <label>Hệ số Capacity (Tự động nhân với chỉ tiêu cơ sở):</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0.5"
+                      max="5.0"
+                      value={supMultiplier}
+                      onChange={(e) => setSupMultiplier(parseFloat(e.target.value) || 1.0)}
+                      className="utc-input"
+                    />
+                    <small>
+                      Chỉ tiêu tối đa của GV = Base Quota × Hệ số ({supMultiplier}).
+                    </small>
+                  </div>
+
+                  <div className="utc-form-group">
+                    <label>Chuyên ngành / Hướng nghiên cứu được phép hướng dẫn:</label>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(min(240px, 100%), 1fr))',
+                        gap: '6px',
+                        maxHeight: '180px',
+                        overflowY: 'auto',
+                        padding: '10px',
+                        border: '1px solid #cbd5e1',
+                        borderRadius: '10px',
+                        background: '#f8fafc',
+                      }}
+                    >
+                      {topicAreas.length === 0 ? (
+                        <span style={{ color: '#64748b', fontSize: '0.82rem' }}>
+                          Chưa có chuyên ngành nào trong hệ thống.
+                        </span>
+                      ) : (
+                        topicAreas.map((t) => (
+                          <label
+                            key={t.id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              fontSize: '0.82rem',
+                              color: '#334155',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={supTopicAreaIds.includes(t.id)}
+                              onChange={(e) =>
+                                setSupTopicAreaIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, t.id]
+                                    : prev.filter((id) => id !== t.id)
+                                )
+                              }
+                            />
+                            <span>{t.name}</span>
+                          </label>
+                        ))
+                      )}
+                    </div>
+                    <small>
+                      Chuyên ngành đã gán sẽ được dùng để lọc &amp; đề xuất giảng viên cho sinh viên khi họ chọn hướng nghiên cứu.
+                    </small>
+                  </div>
+
+                  <div className="utc-form-group">
+                    <label>Hướng nghiên cứu chuyên sâu:</label>
+                    <textarea
+                      rows={3}
+                      value={supInterest}
+                      onChange={(e) => setSupInterest(e.target.value)}
+                      placeholder="VD: Trí tuệ nhân tạo, Big Data, Phát triển phần mềm doanh nghiệp..."
+                      className="utc-input"
+                    />
+                  </div>
                 </div>
 
                 <div className="utc-modal-foot">
-                  <button type="button" onClick={() => setEditingSupervisor(null)} className="utc-btn-cancel">Hủy</button>
-                  <button type="submit" className="utc-btn-primary">Lưu Thay Đổi</button>
+                  <button type="button" onClick={() => setEditingSupervisor(null)} className="utc-btn-cancel" disabled={savingSupervisor}>
+                    Hủy
+                  </button>
+                  <button type="submit" className="utc-btn-primary" disabled={savingSupervisor}>
+                    {savingSupervisor ? <><span className="m-spinner" aria-hidden="true" /> Đang lưu...</> : <><Save size={15} /> Lưu Thay Đổi</>}
+                  </button>
                 </div>
               </form>
             </div>
@@ -3967,7 +4502,7 @@ export const BatchesPage: React.FC = () => {
             )
           ).sort();
 
-          const filteredStudents = studentsList.filter((s) => {
+          const filteredStudentsList = studentsList.filter((s) => {
             const studentClass = s.student_profile?.class_name || s.student_profile?.department || '';
             if (studentsFilterClass !== 'ALL' && studentClass !== studentsFilterClass) {
               return false;
@@ -3985,110 +4520,121 @@ export const BatchesPage: React.FC = () => {
           });
 
           return (
-            <div className="utc-modal-backdrop">
-              <div className="utc-modal-card" style={{ maxWidth: '980px', width: '95%', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
+            <div
+              className="utc-modal-backdrop"
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget) setShowStudentsModal(false);
+              }}
+            >
+              <div className="utc-modal-card" style={{ maxWidth: '1040px', width: '96%', maxHeight: '90dvh' }}>
                 <div className="utc-modal-head">
                   <div>
-                    <h4>🎓 Danh Sách Sinh Viên — {studentsModalBatch.batch_name} ({studentsModalBatch.batch_code})</h4>
-                    <p style={{ margin: '0.25rem 0 0', color: '#64748b', fontSize: '0.85rem' }}>
-                      Tổng số sinh viên: <strong>{studentsList.length}</strong> (Hiển thị: <strong>{filteredStudents.length}</strong>)
+                    <h4>Danh Sách Sinh Viên — {studentsModalBatch.batch_name} ({studentsModalBatch.batch_code})</h4>
+                    <p className="utc-classes-subtitle">
+                      Tổng số sinh viên: <strong>{studentsList.length}</strong> (Hiển thị: <strong>{filteredStudentsList.length}</strong>)
                     </p>
                   </div>
-                  <button onClick={() => setShowStudentsModal(false)} className="utc-btn-close">✕</button>
+                  <button
+                    type="button"
+                    onClick={() => setShowStudentsModal(false)}
+                    className="utc-btn-close"
+                    aria-label="Đóng"
+                  >
+                    <X size={18} />
+                  </button>
                 </div>
 
-                {/* Filter controls */}
-                <div style={{ display: 'flex', gap: '0.75rem', padding: '1rem 0', flexWrap: 'wrap', alignItems: 'center' }}>
-                  <div style={{ flex: '1 1 240px' }}>
-                    <input
-                      type="text"
-                      placeholder="🔍 Tìm kiếm theo MSSV, Họ tên, SĐT, Email..."
-                      value={studentsSearch}
-                      onChange={(e) => setStudentsSearch(e.target.value)}
-                      className="utc-input"
-                      style={{ width: '100%' }}
-                    />
+                <div className="utc-modal-body" style={{ gap: '0.9rem' }}>
+                  {/* Filter controls */}
+                  <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <div className="utc-search-field" style={{ flex: '1 1 260px', maxWidth: 'none' }}>
+                      <span className="utc-search-field-icon">
+                        <Search size={15} />
+                      </span>
+                      <input
+                        type="text"
+                        placeholder="Tìm kiếm theo MSSV, Họ tên, SĐT, Email..."
+                        value={studentsSearch}
+                        onChange={(e) => setStudentsSearch(e.target.value)}
+                        className="utc-search-input"
+                      />
+                    </div>
+                    <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+                      <select
+                        value={studentsFilterClass}
+                        onChange={(e) => setStudentsFilterClass(e.target.value)}
+                        className="utc-input"
+                      >
+                        <option value="ALL">-- Tất cả lớp sinh hoạt ({studentsList.length}) --</option>
+                        {distinctClasses.map((cls) => (
+                          <option key={cls} value={cls}>
+                            {cls} ({studentsList.filter((s) => (s.student_profile?.class_name || s.student_profile?.department) === cls).length})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                  <div style={{ flex: '0 1 240px' }}>
-                    <select
-                      value={studentsFilterClass}
-                      onChange={(e) => setStudentsFilterClass(e.target.value)}
-                      className="utc-input"
-                      style={{ width: '100%' }}
-                    >
-                      <option value="ALL">-- Tất cả lớp sinh hoạt ({studentsList.length}) --</option>
-                      {distinctClasses.map((cls) => (
-                        <option key={cls} value={cls}>
-                          {cls} ({studentsList.filter((s) => (s.student_profile?.class_name || s.student_profile?.department) === cls).length})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
 
-                {/* Students Table */}
-                <div style={{ flex: 1, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 8 }}>
+                  {/* Students Table */}
                   {studentsModalLoading ? (
-                    <div className="utc-loading-box" style={{ padding: '2rem' }}>Đang tải danh sách sinh viên...</div>
-                  ) : filteredStudents.length === 0 ? (
-                    <div className="utc-empty-box" style={{ padding: '2rem' }}>
+                    <div className="utc-loading-box">Đang tải danh sách sinh viên...</div>
+                  ) : filteredStudentsList.length === 0 ? (
+                    <div className="utc-empty-box">
                       {studentsList.length === 0 ? 'Đợt này chưa có sinh viên nào. Hãy thực hiện Import Excel.' : 'Không tìm thấy sinh viên phù hợp với bộ lọc.'}
                     </div>
                   ) : (
-                    <table className="m-stagger utc-classes-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
-                      <thead style={{ position: 'sticky', top: 0, background: '#f8fafc', zIndex: 1 }}>
-                        <tr>
-                          <th style={{ width: '45px', textAlign: 'center' }}>STT</th>
-                          <th>MSSV</th>
-                          <th>Họ và Tên</th>
-                          <th>Lớp sinh hoạt</th>
-                          <th>Ngành</th>
-                          <th>Hệ ĐT</th>
-                          <th>Số điện thoại</th>
-                          <th>Email</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredStudents.map((std, idx) => {
-                          const prof = std.student_profile || {};
-                          const fullName = std.full_name || `${std.last_name || ''} ${std.first_name || ''}`.trim() || std.username;
-                          const mssv = prof.registration_no || std.username;
-                          const className = prof.class_name || prof.department || '—';
-                          const major = prof.major || (className.includes('KHMT') ? 'KHMT' : 'CNTT');
-                          const eduProgram = prof.program_type || (studentsModalBatch.program_type === 'ENGINEER' ? 'Kỹ sư' : 'Cử nhân');
-                          return (
-                            <tr key={std.id || idx}>
-                              <td style={{ textAlign: 'center', color: '#64748b' }}>{idx + 1}</td>
-                              <td style={{ fontWeight: 700, color: '#0284c7' }}>{mssv}</td>
-                              <td style={{ fontWeight: 600 }}>{fullName}</td>
-                              <td>
-                                <span style={{ background: '#f1f5f9', padding: '0.2rem 0.5rem', borderRadius: 4, fontWeight: 500 }}>
-                                  {className}
-                                </span>
-                              </td>
-                              <td>
-                                <span className="utc-badge-prog">
-                                  {major}
-                                </span>
-                              </td>
-                              <td>
-                                <span className={`utc-badge-edu ${studentsModalBatch.program_type === 'ENGINEER' ? 'edu-ks' : 'edu-cn'}`} style={{ fontSize: '0.75rem' }}>
-                                  {eduProgram}
-                                </span>
-                              </td>
-                              <td>{prof.phone_number || '—'}</td>
-                              <td style={{ color: '#475569' }}>{std.email || '—'}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                    <div className="utc-classes-table-wrapper">
+                      <table className="m-stagger utc-classes-table">
+                        <thead>
+                          <tr>
+                            <th style={{ width: '50px', textAlign: 'center' }}>STT</th>
+                            <th>MSSV</th>
+                            <th>Họ và Tên</th>
+                            <th>Lớp sinh hoạt</th>
+                            <th>Ngành</th>
+                            <th>Hệ ĐT</th>
+                            <th>Số điện thoại</th>
+                            <th>Email</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredStudentsList.map((std, idx) => {
+                            const prof = std.student_profile || {};
+                            const fullName = std.full_name || `${std.last_name || ''} ${std.first_name || ''}`.trim() || std.username;
+                            const mssv = prof.registration_no || std.username;
+                            const className = prof.class_name || prof.department || '—';
+                            const major = prof.major || (className.includes('KHMT') ? 'KHMT' : 'CNTT');
+                            const eduProgram = prof.program_type || (studentsModalBatch.program_type === 'ENGINEER' ? 'Kỹ sư' : 'Cử nhân');
+                            return (
+                              <tr key={std.id || idx}>
+                                <td className="text-center text-muted">{idx + 1}</td>
+                                <td className="font-bold font-mono text-blue">{mssv}</td>
+                                <td className="font-semibold">{fullName}</td>
+                                <td>
+                                  <span className="utc-badge-prog">{className}</span>
+                                </td>
+                                <td>
+                                  <span className="utc-badge-prog">{major}</span>
+                                </td>
+                                <td>
+                                  <span className={`utc-badge-edu ${studentsModalBatch.program_type === 'ENGINEER' ? 'edu-ks' : 'edu-cn'}`}>
+                                    {eduProgram}
+                                  </span>
+                                </td>
+                                <td>{prof.phone_number || '—'}</td>
+                                <td className="text-muted">{std.email || '—'}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
                 </div>
 
-                <div className="utc-modal-foot" style={{ marginTop: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div className="utc-modal-foot" style={{ justifyContent: 'space-between' }}>
                   <span style={{ fontSize: '0.85rem', color: '#64748b' }}>
-                    Hiển thị {filteredStudents.length} / {studentsList.length} sinh viên
+                    Hiển thị {filteredStudentsList.length} / {studentsList.length} sinh viên
                   </span>
                   <button type="button" onClick={() => setShowStudentsModal(false)} className="utc-btn-cancel">
                     Đóng
@@ -4098,22 +4644,6 @@ export const BatchesPage: React.FC = () => {
             </div>
           );
         })()}
-
-        {/* TOAST NOTIFICATION POPUP */}
-        {toast && (
-          <div className="utc-toast-container">
-            <div className={`utc-toast-item ${toast.type}`}>
-              <span>{toast.message}</span>
-              <button
-                type="button"
-                onClick={() => setToast(null)}
-                className="utc-toast-close"
-              >
-                ✕
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     </AdminLayout>
   );

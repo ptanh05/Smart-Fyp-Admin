@@ -20,6 +20,7 @@ const EyeOffIcon = () => (
 );
 
 export const AdminLoginPage: React.FC = () => {
+  const enableDemoAuth = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_SSO === 'true';
   const navigate = useNavigate();
   const { login, loginWithSso } = useAdminAuth();
   const [identifier, setIdentifier] = useState('');
@@ -46,7 +47,8 @@ export const AdminLoginPage: React.FC = () => {
     try {
       await loginWithSso(undefined, emailVal.trim());
       setShowSsoModal(false);
-      navigate('/dashboard');
+      const role = localStorage.getItem('admin_user_type');
+      navigate(role === 'academic_staff' ? '/academic-staff' : '/dashboard');
     } catch (err: any) {
       setSsoError(err.response?.data?.detail || err.message || 'Xác thực UTC SSO thất bại.');
     } finally {
@@ -60,7 +62,8 @@ export const AdminLoginPage: React.FC = () => {
     setError(null);
     try {
       await login(identifier.trim(), password);
-      navigate('/dashboard');
+      const role = localStorage.getItem('admin_user_type');
+      navigate(role === 'academic_staff' || identifier.trim() === 'giao_vu' ? '/academic-staff' : '/dashboard');
     } catch (err: any) {
       let msg =
         err.response?.data?.detail ||
@@ -107,50 +110,52 @@ export const AdminLoginPage: React.FC = () => {
           <p style={{ color: '#64748b', fontSize: '0.9rem' }}>Quản trị hệ thống Đồ án Tốt nghiệp & Giáo vụ Khoa CNTT</p>
         </div>
 
-        {/* Quick Demo Fill Box */}
-        <div className="admin-demo-box">
-          <div className="admin-demo-title">
-            <span>⚡ ĐIỀN MẪU TEST NHANH</span>
-            <span className="admin-demo-hint">Click 1 chạm để tự điền</span>
+        {/* Quick Demo Fill Box (Dev / Demo only) */}
+        {enableDemoAuth && (
+          <div className="admin-demo-box">
+            <div className="admin-demo-title">
+              <span>⚡ ĐIỀN MẪU TEST NHANH</span>
+              <span className="admin-demo-hint">Click 1 chạm để tự điền</span>
+            </div>
+            <div className="admin-demo-buttons">
+              <button
+                type="button"
+                className="admin-demo-chip primary"
+                onClick={() => handleFillDemo('admin')}
+                title="Điền tài khoản demo: admin"
+              >
+                🔑 Điền: <strong>admin</strong>
+              </button>
+              <button
+                type="button"
+                className="admin-demo-chip"
+                onClick={() => handleFillDemo('giao_vu', false, 'Giaovu@123456')}
+                style={{ background: '#f0fdf4', borderColor: '#86efac', color: '#166534' }}
+                title="Điền tài khoản demo: giao_vu"
+              >
+                💼 Điền: <strong>giao_vu</strong>
+              </button>
+              <button
+                type="button"
+                className="admin-demo-chip instant"
+                onClick={() => handleFillDemo('giao_vu', true, 'Giaovu@123456')}
+                style={{ background: '#16a34a' }}
+                title="Tự điền và Đăng nhập ngay lập tức với quyền Giáo vụ"
+              >
+                🚀 <strong>Giáo vụ (1-Click)</strong>
+              </button>
+              <button
+                type="button"
+                className="admin-demo-chip instant"
+                onClick={() => handleFillDemo('admin', true)}
+                title="Tự điền và Đăng nhập ngay lập tức vào Admin Dashboard"
+              >
+                ⚡ <strong>Admin (1-Click)</strong>
+              </button>
+            </div>
+            {filledMsg && <div className="admin-demo-success">{filledMsg}</div>}
           </div>
-          <div className="admin-demo-buttons">
-            <button
-              type="button"
-              className="admin-demo-chip primary"
-              onClick={() => handleFillDemo('admin')}
-              title="Điền username: admin | Mật khẩu: Admin@123456"
-            >
-              🔑 Điền: <strong>admin</strong>
-            </button>
-            <button
-              type="button"
-              className="admin-demo-chip"
-              onClick={() => handleFillDemo('giao_vu', false, 'Giaovu@123456')}
-              style={{ background: '#f0fdf4', borderColor: '#86efac', color: '#166534' }}
-              title="Điền tài khoản Giáo vụ: giao_vu | Mật khẩu: Giaovu@123456"
-            >
-              💼 Điền: <strong>giao_vu</strong>
-            </button>
-            <button
-              type="button"
-              className="admin-demo-chip instant"
-              onClick={() => handleFillDemo('giao_vu', true, 'Giaovu@123456')}
-              style={{ background: '#16a34a' }}
-              title="Tự điền và Đăng nhập ngay lập tức với quyền Giáo vụ"
-            >
-              🚀 <strong>Giáo vụ (1-Click)</strong>
-            </button>
-            <button
-              type="button"
-              className="admin-demo-chip instant"
-              onClick={() => handleFillDemo('admin', true)}
-              title="Tự điền và Đăng nhập ngay lập tức vào Admin Dashboard"
-            >
-              ⚡ <strong>Admin (1-Click)</strong>
-            </button>
-          </div>
-          {filledMsg && <div className="admin-demo-success">{filledMsg}</div>}
-        </div>
+        )}
 
         {error && <div className="utc-error-alert" style={{ marginBottom: '1rem', color: '#b91c1c', background: '#fee2e2', padding: '0.75rem', borderRadius: 8 }}>{error}</div>}
 
@@ -192,42 +197,46 @@ export const AdminLoginPage: React.FC = () => {
             {loading ? <><span className="m-spinner" aria-hidden="true" /> Đang xác thực...</> : 'Đăng Nhập Quản Trị'}
           </button>
 
-          <div style={{ margin: '1rem 0', textAlign: 'center', position: 'relative' }}>
-            <span style={{ background: '#ffffff', padding: '0 10px', color: '#94a3b8', fontSize: '0.8rem', position: 'relative', zIndex: 1 }}>
-              hoặc đăng nhập cán bộ
-            </span>
-            <div style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: '1px', background: '#e2e8f0', zIndex: 0 }}></div>
-          </div>
+          {enableDemoAuth && (
+            <>
+              <div style={{ margin: '1rem 0', textAlign: 'center', position: 'relative' }}>
+                <span style={{ background: '#ffffff', padding: '0 10px', color: '#94a3b8', fontSize: '0.8rem', position: 'relative', zIndex: 1 }}>
+                  hoặc đăng nhập cán bộ (Dev/Demo SSO)
+                </span>
+                <div style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: '1px', background: '#e2e8f0', zIndex: 0 }}></div>
+              </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setShowSsoModal(true);
-              setSsoError(null);
-            }}
-            style={{
-              width: '100%',
-              padding: '10px',
-              borderRadius: '8px',
-              border: '1px solid #cbd5e1',
-              background: '#f8fafc',
-              color: '#1e293b',
-              fontWeight: 600,
-              fontSize: '0.85rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px',
-              transition: 'all 0.2s ease',
-            }}
-          >
-            <span>🎓</span> Đăng nhập với Email UTC (@utc.edu.vn)
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSsoModal(true);
+                  setSsoError(null);
+                }}
+                style={{
+                  width: '100%',
+                  padding: '10px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  background: '#f8fafc',
+                  color: '#1e293b',
+                  fontWeight: 600,
+                  fontSize: '0.85rem',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  transition: 'all 0.2s ease',
+                }}
+              >
+                <span>🎓</span> Đăng nhập với Email UTC (@utc.edu.vn)
+              </button>
+            </>
+          )}
         </form>
 
-        {/* UTC SSO Modal */}
-        {showSsoModal && (
+        {/* UTC SSO Modal (Dev/Demo only) */}
+        {enableDemoAuth && showSsoModal && (
           <div style={{
             position: 'fixed',
             inset: 0,

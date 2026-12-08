@@ -56,7 +56,7 @@ class CouncilGeneratorEngine:
         if title in cls.TITLE_RANK:
             return cls.TITLE_RANK[title]
         upper = title.upper()
-        for key, rank in cls.TITLE_RANK.items():
+        for key, rank in sorted(cls.TITLE_RANK.items(), key=lambda kv: len(kv[0]), reverse=True):
             if key.upper() in upper:
                 return rank
         return 1
@@ -504,12 +504,23 @@ class CouncilGeneratorEngine:
                     # Tìm thay thế TS+ từ candidates chưa được chọn
                     chunk_sup_ids = {p.supervisor_id for p in chunk if p.supervisor_id}
                     ranked_ids = {s.id for s in ranked}
-                    ts_spare = next(
-                        (s for s in supervisors
-                         if s.id not in ranked_ids
-                         and s.id not in chunk_sup_ids
-                         and cls._title_rank(s) >= 3),
-                        None,
+                    candidates_ts = [
+                        s for s in supervisors
+                        if s.id not in ranked_ids
+                        and s.id not in chunk_sup_ids
+                        and cls._title_rank(s) >= 3
+                    ]
+                    ts_spare = (
+                        min(
+                            candidates_ts,
+                            key=lambda s: (
+                                supervisor_council_load.get(s.id, 0),
+                                -(cls._title_rank(s)),
+                                -(s.academic_rank_multiplier or 0),
+                            ),
+                        )
+                        if candidates_ts
+                        else None
                     )
                     if ts_spare:
                         # Thay thế thành viên cuối (ưu tiên thấp nhất) bằng TS+

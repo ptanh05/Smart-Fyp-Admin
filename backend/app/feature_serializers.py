@@ -1,6 +1,7 @@
 """
 Serializers for feature extension models (mirrored unmanaged tables).
 """
+import math
 from rest_framework import serializers
 from .feature_models import (
     Rubric, RubricCriterion, RubricScore, ThesisArchiveRecord, SubmissionVersion
@@ -8,11 +9,25 @@ from .feature_models import (
 from .models import AcademicBatch, GraduationProject, AuditLog
 
 
+def _validate_positive_finite(value, label="giá trị"):
+    if value is None:
+        return value
+    if math.isnan(value) or math.isinf(value) or value <= 0:
+        raise serializers.ValidationError(f"{label} phải là số dương hợp lệ.")
+    return value
+
+
 class RubricCriterionSerializer(serializers.ModelSerializer):
     class Meta:
         model = RubricCriterion
-        fields = ["id", "rubric", "name", "description", "max_score", "order"]
+        fields = ["id", "rubric", "name", "description", "max_score", "weight", "order"]
         read_only_fields = ["id"]
+
+    def validate_max_score(self, value):
+        return _validate_positive_finite(value, "max_score")
+
+    def validate_weight(self, value):
+        return _validate_positive_finite(value, "weight")
 
 
 class RubricSerializer(serializers.ModelSerializer):
@@ -51,7 +66,13 @@ class RubricCriterionInlineSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = RubricCriterion
-        fields = ["id", "name", "description", "max_score", "order"]
+        fields = ["id", "name", "description", "max_score", "weight", "order"]
+
+    def validate_max_score(self, value):
+        return _validate_positive_finite(value, "max_score")
+
+    def validate_weight(self, value):
+        return _validate_positive_finite(value, "weight")
 
 
 class RubricWriteSerializer(serializers.ModelSerializer):
@@ -72,6 +93,10 @@ class RubricWriteSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         criteria_data = validated_data.pop("criteria", None)
+        if criteria_data is not None and RubricScore.objects.filter(rubric=instance).exists():
+            raise serializers.ValidationError({
+                "criteria": "Rubric đang có điểm đã nộp, không thể thay đổi danh sách tiêu chí."
+            })
         for attr, val in validated_data.items():
             setattr(instance, attr, val)
         instance.save()

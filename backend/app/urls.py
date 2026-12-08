@@ -67,6 +67,7 @@ from .views import (
     GradeAppealListAPIView,
     GradeAppealDecideAPIView,
     ProjectScoreHistoryAPIView,
+    AdminMediaDownloadAPIView,
 )
 
 from .views_auth_sso import AdminGoogleSSOLoginAPIView
@@ -268,6 +269,7 @@ urlpatterns = [
     path("admin/batches/<int:batch_id>/supplementary/open/", OpenSupplementaryRegistrationAPIView.as_view(), name="admin-batch-supplementary-open"),
     path("admin/batches/<int:batch_id>/supplementary/finalize/", FinalizeSupplementaryRegistrationAPIView.as_view(), name="admin-batch-supplementary-finalize"),
     path("admin/projects/<int:pk>/academic-record/", AdminEditAcademicRecordAPIView.as_view(), name="admin-project-academic-record"),
+    re_path(r"^admin/projects/(?P<pk>-?\d+)/academic-record/?$", AdminEditAcademicRecordAPIView.as_view(), name="admin-project-academic-record-re"),
     path("admin/deferrals/", AdminDeferralListCreateAPIView.as_view(), name="admin-deferrals"),
 
     # Manual Defense Schedule Slots, Reopen/Notify & Minutes Signatures
@@ -284,4 +286,7 @@ urlpatterns = [
     path("admin/appeals/", GradeAppealListAPIView.as_view(), name="admin-appeals-list"),
     path("admin/appeals/<int:pk>/decide/", GradeAppealDecideAPIView.as_view(), name="admin-appeals-decide"),
     path("admin/projects/<int:pk>/score-history/", ProjectScoreHistoryAPIView.as_view(), name="admin-projects-score-history"),
+
+    # Authenticated Admin Media Download
+    re_path(r"^media/(?P<file_path>.+)$", AdminMediaDownloadAPIView.as_view(), name="admin-media-download"),
 ]

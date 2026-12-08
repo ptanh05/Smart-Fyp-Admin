@@ -371,7 +371,7 @@
 .utc-btn-create,
 .utc-btn-emerald,
 .utc-btn-violet,
-.utc-btn-primary {
+.utc-councils-portal .utc-btn-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -396,27 +396,27 @@
 
 /* 1. Primary Action: Auto Generate Councils (Vibrant UTC Sky/Blue Gradient) */
 .utc-btn-generate,
-.utc-btn-primary {
+.utc-councils-portal .utc-btn-primary {
   background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
   color: #ffffff;
   box-shadow: 0 3px 10px rgba(2, 132, 199, 0.28);
 }
 
 .utc-btn-generate:hover:not(:disabled),
-.utc-btn-primary:hover:not(:disabled) {
+.utc-councils-portal .utc-btn-primary:hover:not(:disabled) {
   background: linear-gradient(135deg, #0369a1 0%, #075985 100%);
   transform: translateY(-2px);
   box-shadow: 0 6px 18px rgba(2, 132, 199, 0.38);
 }
 
 .utc-btn-generate:active:not(:disabled),
-.utc-btn-primary:active:not(:disabled) {
+.utc-councils-portal .utc-btn-primary:active:not(:disabled) {
   transform: translateY(0);
   box-shadow: 0 2px 6px rgba(2, 132, 199, 0.22);
 }
 
 .utc-btn-generate:disabled,
-.utc-btn-primary:disabled {
+.utc-councils-portal .utc-btn-primary:disabled {
   opacity: 0.65;
   cursor: not-allowed;
   transform: none;
@@ -1512,6 +1512,71 @@
   background: #ecfdf5;
   color: #047857;
   border-color: #6ee7b7;
+}
+
+@media (max-width: 1024px) {
+  .utc-councils-header-bar {
+    padding: 1.15rem;
+  }
+
+  .utc-councils-grid,
+  .utc-generated-councils-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .utc-councils-header-bar {
+    padding: 1rem;
+  }
+
+  .utc-subnav-tabs {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .utc-subnav-btn {
+    padding: 0.5rem 0.85rem;
+    font-size: 0.84rem;
+  }
+
+  .utc-councils-filter-row {
+    gap: 0.75rem;
+  }
+
+  .utc-batch-select-group {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .utc-batch-dropdown {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .utc-council-card {
+    padding: 1rem;
+  }
+
+  .utc-council-card-head,
+  .utc-generated-councils-header {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .utc-council-meta {
+    grid-template-columns: 1fr;
+  }
+
+  .utc-member-row {
+    flex-wrap: wrap;
+  }
+
+  .utc-member-name {
+    text-align: left;
+    white-space: normal;
+  }
 }
 
 

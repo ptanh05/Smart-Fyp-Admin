@@ -1047,6 +1047,69 @@ class ExcelImportService:
         return buffer
 
     @staticmethod
+    def generate_supervisor_template():
+        """
+        Generate Excel template for importing UTC supervisors.
+        """
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        if ws is None:
+            ws = wb.create_sheet()
+        ws.title = "DS_Giang_Vien"
+
+        header_fill = PatternFill(start_color="0284C7", end_color="0284C7", fill_type="solid")
+        header_font = Font(name="Arial", size=11, bold=True, color="FFFFFF")
+        border = Border(
+            left=Side(style='thin', color='D0D5DD'),
+            right=Side(style='thin', color='D0D5DD'),
+            top=Side(style='thin', color='D0D5DD'),
+            bottom=Side(style='thin', color='D0D5DD')
+        )
+
+        headers = [
+            "STT",
+            "Mã giảng viên *",
+            "Họ đệm *",
+            "Tên *",
+            "Học hàm / Học vị",
+            "Bộ môn *",
+            "Email *",
+            "Số điện thoại",
+            "Hướng nghiên cứu",
+        ]
+
+        ws.append(headers)
+        for col_num in range(1, len(headers) + 1):
+            cell = ws.cell(1, col_num)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+        sample_rows = [
+            [1, "GV001", "Nguyễn Văn", "Bình", "TS.", "Công nghệ phần mềm", "binh.nv@utc.edu.vn", "0912000001", "AI, Web Engineering"],
+            [2, "GV002", "Trần Thị", "Hương", "PGS.TS.", "Hệ thống thông tin", "huong.tt@utc.edu.vn", "0912000002", "Data Science, Database"],
+        ]
+
+        for row in sample_rows:
+            ws.append(row)
+
+        for row in ws.iter_rows(min_row=2, max_row=len(sample_rows) + 1, min_col=1, max_col=len(headers)):
+            for cell in row:
+                cell.font = Font(name="Arial", size=10)
+                cell.border = border
+                if cell.column in [1, 2, 5]:
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        widths = [8, 18, 20, 14, 18, 24, 28, 16, 30]
+        for idx, width in enumerate(widths, start=1):
+            ws.column_dimensions[get_column_letter(idx)].width = width
+
+        buffer = io.BytesIO()
+        wb.save(buffer)
+        buffer.seek(0)
+        return buffer
+
+    @staticmethod
     def generate_sample_roster():
         """
         Sinh file Excel danh sách sinh viên MẪU (nhiều lớp, có dữ liệu đầy đủ)
@@ -1456,7 +1519,7 @@ class ExcelImportService:
                 if v in ["mssv", "mã sv", "mã sinh viên", "mã số sinh viên", "masv"]:
                     col_mssv = c
                     header_row = r
-                elif "gpa" in v or "tích lũy" in v or "điểm tl" in v:
+                elif "gpa" in v or "cpa" in v or "tích lũy" in v or "điểm tl" in v:
                     col_gpa = c
                 elif "nợ" in v or "tín chỉ nợ" in v or "tc nợ" in v or "debt" in v:
                     col_credits = c
@@ -1466,32 +1529,38 @@ class ExcelImportService:
                     col_reason = c
 
         if not col_mssv:
-            col_mssv = 1 # fallback cột 1
+            col_mssv = 1  # fallback cột 1
+
+        protected_statuses = (
+            "DEFENSE_READY", "WAITING", "DEFENDING", "DEFENDED",
+            "PASSED", "FAILED", "DEFERRED", "DISQUALIFIED",
+        )
+        from .batch_progress import DB_STAGE_TO_NUMBER
 
         with transaction.atomic():
             for r in range(header_row + 1, ws.max_row + 1):
                 mssv_val = ws.cell(r, col_mssv).value
-                if not mssv_val:
+                if mssv_val is None or str(mssv_val).strip() == "":
                     continue
-                mssv = str(mssv_val).strip()
+                mssv = re.sub(r"\.0$", "", str(mssv_val).strip())
                 student = Student.objects.filter(academic_batch=batch, registration_no=mssv).first()
                 if not student:
                     continue
 
                 total += 1
-                gpa = 0.0
-                if col_gpa and ws.cell(r, col_gpa).value:
+                gpa = None
+                if col_gpa and ws.cell(r, col_gpa).value not in (None, ""):
                     try:
-                        gpa = float(ws.cell(r, col_gpa).value)
-                    except:
-                        pass
+                        gpa = float(str(ws.cell(r, col_gpa).value).replace(",", ".").strip())
+                    except (TypeError, ValueError):
+                        gpa = None
 
                 debt_cred = 0
-                if col_credits and ws.cell(r, col_credits).value:
+                if col_credits and ws.cell(r, col_credits).value not in (None, ""):
                     try:
-                        debt_cred = int(ws.cell(r, col_credits).value)
-                    except:
-                        pass
+                        debt_cred = int(float(str(ws.cell(r, col_credits).value).strip()))
+                    except (TypeError, ValueError):
+                        debt_cred = 0
 
                 verdict_str = ""
                 if col_verdict and ws.cell(r, col_verdict).value:
@@ -1501,9 +1570,10 @@ class ExcelImportService:
                 if col_reason and ws.cell(r, col_reason).value:
                     reason_str = str(ws.cell(r, col_reason).value).strip()
 
-                # Xét điều kiện theo quy chế UTC: Nợ < 10 tín chỉ: Đủ điều kiện; Nợ >= 10 tín chỉ: Không đủ điều kiện (chờ Khoa xét)
-                is_eligible = (debt_cred < 10)
-                if "không" in verdict_str or "trượt" in verdict_str or "loại" in verdict_str:
+                # Quy chế UTC thống nhất: Nợ < 10 TC VÀ (CPA >= 2.0 nếu có điểm CPA)
+                cpa_ok = True if gpa is None else (gpa >= 2.0)
+                is_eligible = (debt_cred < 10) and cpa_ok
+                if any(k in verdict_str for k in ("không", "khong", "trượt", "truot", "loại", "loai", "fail")):
                     is_eligible = False
 
                 if is_eligible:
@@ -1514,21 +1584,25 @@ class ExcelImportService:
                 else:
                     status_val = "INELIGIBLE"
                     if not reason_str:
-                        reason_str = f"Nợ {debt_cred} tín chỉ (>= 10 TC theo quy định), chờ Ban Chủ nhiệm Khoa xét Force Approve hoặc Loại khỏi đợt"
+                        if not cpa_ok:
+                            reason_str = f"CPA {gpa} (< 2.0 theo quy định), chờ Ban Chủ nhiệm Khoa xét Force Approve hoặc Loại khỏi đợt"
+                        else:
+                            reason_str = f"Nợ {debt_cred} tín chỉ (>= 10 TC theo quy định), chờ Ban Chủ nhiệm Khoa xét Force Approve hoặc Loại khỏi đợt"
                     ineligible_count += 1
 
                 proj = getattr(student, "graduation_project", None)
                 if proj:
-                    proj.gpa_score = gpa
+                    if gpa is not None:
+                        proj.gpa_score = gpa
                     proj.debt_credits = debt_cred
                     proj.initial_eligibility = status_val
                     proj.ineligibility_reason = reason_str
 
-                    # Nếu nợ < 10 tín chỉ: Cho phép chuyển sang bước giao task đồ án (IN_PROGRESS)
-                    if is_eligible:
-                        proj.status = "IN_PROGRESS"
-                    else:
-                        if proj.status == "IN_PROGRESS":
+                    # Không ghi đè trạng thái đồ án đã sang GĐ6 / kết thúc / bảo lưu / bị loại
+                    if proj.status not in protected_statuses:
+                        if is_eligible:
+                            proj.status = "IN_PROGRESS"
+                        elif proj.status == "IN_PROGRESS":
                             proj.status = "OUTLINE_APPROVED"
 
                     proj.save(update_fields=["gpa_score", "debt_credits", "initial_eligibility", "ineligibility_reason", "status"])
@@ -1536,15 +1610,17 @@ class ExcelImportService:
                     updated_projects.append({
                         "student_name": student.user.get_full_name(),
                         "registration_no": mssv,
-                        "gpa": gpa,
+                        "gpa": gpa if gpa is not None else proj.gpa_score,
                         "debt_credits": debt_cred,
                         "status": status_val,
                         "project_status": proj.status,
                         "reason": reason_str
                     })
 
-            batch.current_stage = "PHASE_4_ELIGIBILITY"
-            batch.save(update_fields=["current_stage"])
+            # Không kéo lùi giai đoạn đợt nếu đợt đã ở GĐ4 trở lên
+            if DB_STAGE_TO_NUMBER.get(batch.current_stage, 1) < 4:
+                batch.current_stage = "PHASE_4_ELIGIBILITY"
+                batch.save(update_fields=["current_stage"])
 
         return {
             "success": True,
@@ -1575,12 +1651,41 @@ class ExcelImportService:
         ineligible_count = 0
         updated = []
 
+        header_row = 1
+        col_mssv = None
+        col_status = None
+        col_note = None
+        for r in range(1, min(10, ws.max_row + 1)):
+            for c in range(1, ws.max_column + 1):
+                v = str(ws.cell(r, c).value or "").strip().lower()
+                if v in ("mssv", "mã sv", "mã sinh viên", "mã số sinh viên", "masv") or "mã sinh viên" in v or "mssv" in v:
+                    col_mssv = c
+                    header_row = r
+                elif any(k in v for k in ("trạng thái", "kết quả", "kết luận", "điều kiện", "status")):
+                    col_status = c
+                elif any(k in v for k in ("ghi chú", "lý do", "note")):
+                    col_note = c
+
+        protected_eligible = ("WAITING", "DEFENDING", "DEFENDED", "PASSED", "FAILED", "DEFERRED", "DISQUALIFIED")
+        protected_ineligible = ("DEFENDING", "DEFENDED", "PASSED", "FAILED")
+
         with transaction.atomic():
-            for r in range(2, ws.max_row + 1):
-                mssv_cell = ws.cell(r, 1).value or ws.cell(r, 2).value
-                if not mssv_cell:
+            for r in range(header_row + 1, ws.max_row + 1):
+                if col_mssv:
+                    mssv_cell = ws.cell(r, col_mssv).value
+                else:
+                    c1 = ws.cell(r, 1).value
+                    c2 = ws.cell(r, 2).value
+                    c1_str = re.sub(r"\.0$", "", str(c1).strip()) if c1 is not None else ""
+                    c2_str = re.sub(r"\.0$", "", str(c2).strip()) if c2 is not None else ""
+                    # Tránh đọc nhầm cột STT (1, 2, 3...) khi cột 2 mới là MSSV
+                    if c2_str and len(c2_str) >= 5 and (not c1_str or (c1_str.isdigit() and len(c1_str) <= 4)):
+                        mssv_cell = c2
+                    else:
+                        mssv_cell = c1 or c2
+                if mssv_cell is None or str(mssv_cell).strip() == "":
                     continue
-                mssv = str(mssv_cell).strip()
+                mssv = re.sub(r"\.0$", "", str(mssv_cell).strip())
                 student = Student.objects.filter(academic_batch=batch, registration_no=mssv).first()
                 if not student:
                     continue
@@ -1589,30 +1694,32 @@ class ExcelImportService:
                 if not proj:
                     continue
 
-                # Cột 3: Trạng thái (Đạt / Không đạt / Đủ / Không đủ)
-                status_raw = str(ws.cell(r, 3).value or "Đủ").strip().lower()
-                note = str(ws.cell(r, 4).value or "").strip()
+                status_col_idx = col_status or (3 if (col_mssv or 1) <= 2 else col_mssv + 1)
+                note_col_idx = col_note or (status_col_idx + 1)
+                status_raw = str(ws.cell(r, status_col_idx).value or "Đủ").strip().lower()
+                note = str(ws.cell(r, note_col_idx).value or "").strip()
 
-                is_ok = ("không" not in status_raw and "chưa" not in status_raw)
+                is_ok = not any(
+                    k in status_raw
+                    for k in ("không", "khong", "chưa", "chua", "trượt", "truot", "fail", "loại", "loai")
+                )
                 total += 1
 
                 if is_ok:
                     eligible_count += 1
                     proj.final_academic_eligibility = "ELIGIBLE"
                     proj.final_academic_notes = note
-                    # Nếu GVHD đã duyệt đủ điều kiện và học vụ đạt -> Sẵn sàng bảo vệ
                     if proj.supervisor_defense_confirmed or proj.is_eligible_for_defense:
                         proj.is_eligible_for_defense = True
-                        # Không kéo đồ án đã/đang bảo vệ lùi về DEFENSE_READY
-                        if proj.status not in ("DEFENDING", "DEFENDED", "PASSED", "FAILED"):
+                        if proj.status not in protected_eligible:
                             proj.status = "DEFENSE_READY"
                 else:
                     ineligible_count += 1
                     proj.final_academic_eligibility = "INELIGIBLE"
                     proj.final_academic_notes = note or "Chưa đạt chuẩn đầu ra ngoại ngữ hoặc nợ học phí"
-                    # Chuyển sang chờ xét bảo lưu
-                    proj.deferral_status = "REQUESTED"
-                    proj.deferral_reason = proj.final_academic_notes
+                    if proj.status not in protected_ineligible:
+                        proj.deferral_status = "REQUESTED"
+                        proj.deferral_reason = proj.final_academic_notes
 
                 proj.save()
                 updated.append({

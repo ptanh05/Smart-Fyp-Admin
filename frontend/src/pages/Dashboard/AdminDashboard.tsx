@@ -18,6 +18,7 @@ export const AdminDashboard: React.FC = () => {
   const [metrics, setMetrics] = useState<AdminSecurityMetrics | null>(null);
   const [batches, setBatches] = useState<AcademicBatch[]>([]);
   const [loading, setLoading] = useState(true);
+  const [apiHealthy, setApiHealthy] = useState(true);
   const [lastRefreshed, setLastRefreshed] = useState<string>('');
 
   const fetchOverview = useCallback(async () => {
@@ -28,6 +29,9 @@ export const AdminDashboard: React.FC = () => {
         canViewSecurity ? securityApi.getSecurityMetrics() : Promise.reject(new Error('skip')),
         batchesApi.getBatches(),
       ]);
+
+      const coreHealthy = userData.status === 'fulfilled' && batchesData.status === 'fulfilled';
+      setApiHealthy(coreHealthy);
 
       if (userData.status === 'fulfilled') {
         setTotalUsers(userData.value.total || 0);
@@ -45,6 +49,7 @@ export const AdminDashboard: React.FC = () => {
       setLastRefreshed(new Date().toLocaleTimeString('vi-VN'));
     } catch (err) {
       console.error('Overview fetch error:', err);
+      setApiHealthy(false);
     } finally {
       setLoading(false);
     }
@@ -68,13 +73,18 @@ export const AdminDashboard: React.FC = () => {
         {/* Top Header Banner */}
         <div className="utc-dashboard-header">
           <div className="utc-header-text">
-            <h2>🎓 Tổng Quan Hệ Thống Quản Trị ĐATN UTC</h2>
+            <h2>
+              <span aria-hidden="true" style={{ WebkitTextFillColor: 'initial', background: 'none', marginRight: '0.35rem' }}>
+                🎓
+              </span>
+              Tổng Quan Hệ Thống Quản Trị ĐATN UTC
+            </h2>
             <p>Khoa Công Nghệ Thông Tin — Trường Đại học Giao thông Vận tải</p>
           </div>
           <div className="utc-header-actions">
-            <div className="utc-status-pill">
-              <span className="utc-pulse-dot"></span>
-              <span>Hệ Thống & API Sẵn Sàng</span>
+            <div className="utc-status-pill" style={!apiHealthy ? { background: '#fef2f2', color: '#dc2626', borderColor: '#fecaca' } : undefined}>
+              <span className="utc-pulse-dot" style={!apiHealthy ? { background: '#ef4444' } : undefined}></span>
+              <span>{apiHealthy ? 'Hệ Thống & API Sẵn Sàng' : 'Một số API đang gián đoạn'}</span>
             </div>
             <button className="utc-refresh-btn" onClick={fetchOverview} title="Tải lại dữ liệu">
               🔄 {lastRefreshed ? `Cập nhật: ${lastRefreshed}` : 'Làm mới'}
@@ -239,13 +249,15 @@ export const AdminDashboard: React.FC = () => {
               </div>
 
               <div className="utc-actions-grid">
-                <Link to="/users" className="utc-action-card">
-                  <div className="utc-action-icon">👥</div>
-                  <div className="utc-action-info">
-                    <span className="utc-action-title">Quản Lý Người Dùng</span>
-                    <span className="utc-action-desc">Tạo tài khoản, phân quyền, import Excel danh sách SV & GVHD</span>
-                  </div>
-                </Link>
+                {canViewSecurity && (
+                  <Link to="/users" className="utc-action-card">
+                    <div className="utc-action-icon">👥</div>
+                    <div className="utc-action-info">
+                      <span className="utc-action-title">Quản Lý Người Dùng</span>
+                      <span className="utc-action-desc">Tạo tài khoản, phân quyền, import Excel danh sách SV & GVHD</span>
+                    </div>
+                  </Link>
+                )}
 
                 <Link to="/batches" className="utc-action-card">
                   <div className="utc-action-icon">📅</div>
@@ -279,13 +291,15 @@ export const AdminDashboard: React.FC = () => {
                   </div>
                 </Link>
 
-                <Link to="/security" className="utc-action-card">
-                  <div className="utc-action-icon">🛡️</div>
-                  <div className="utc-action-info">
-                    <span className="utc-action-title">Trung Tâm Giám Sát An Ninh</span>
-                    <span className="utc-action-desc">Kiểm tra thông số bảo mật, phiên làm việc và header realtime</span>
-                  </div>
-                </Link>
+                {canViewSecurity && (
+                  <Link to="/security" className="utc-action-card">
+                    <div className="utc-action-icon">🛡️</div>
+                    <div className="utc-action-info">
+                      <span className="utc-action-title">Trung Tâm Giám Sát An Ninh</span>
+                      <span className="utc-action-desc">Kiểm tra thông số bảo mật, phiên làm việc và header realtime</span>
+                    </div>
+                  </Link>
+                )}
               </div>
             </div>
 

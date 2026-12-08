@@ -12,37 +12,6 @@ body {
   overflow-x: hidden;
 }
 
-/* =========================================================================
-   UNIVERSAL UTC ADMIN MODAL SYSTEM (SOLID BACKGROUND & PROPER ALIGNMENT)
-   ========================================================================= */
-
-.utc-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.65);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-  padding: 1rem;
-}
-
-.utc-modal-card,
-.utc-modal-box {
-  background: #ffffff !important;
-  border-radius: 16px;
-  width: 100%;
-  max-width: 580px;
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25), 0 10px 15px -3px rgba(0, 0, 0, 0.1);
-  overflow: hidden;
-  animation: utcModalPop 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  position: relative;
-  z-index: 10000;
-  border: 1px solid #e2e8f0;
-}
-
 @keyframes utcModalPop {
   from {
     opacity: 0;
@@ -54,27 +23,6 @@ body {
   }
 }
 
-.utc-modal-head,
-.utc-modal-header {
-  padding: 1.25rem 1.75rem;
-  border-bottom: 1px solid #f1f5f9;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background: #f8fafc;
-}
-
-.utc-modal-head h3,
-.utc-modal-head h4,
-.utc-modal-header h3,
-.utc-modal-header h4 {
-  margin: 0;
-  font-size: 1.15rem;
-  font-weight: 700;
-  color: #0f172a;
-  line-height: 1.4;
-}
-
 .modal-sub {
   margin: 0.25rem 0 0 0;
   font-size: 0.85rem;
@@ -84,30 +32,21 @@ body {
 .utc-btn-close {
   background: transparent;
   border: none;
-  font-size: 1.25rem;
+  font-size: 1.2rem;
   line-height: 1;
   cursor: pointer;
-  color: #94a3b8;
+  color: #64748b;
   padding: 0.35rem;
   border-radius: 6px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.2s ease;
+  transition: all 0.16s ease;
 }
 
 .utc-btn-close:hover {
   background: #e2e8f0;
   color: #0f172a;
-}
-
-.utc-modal-body {
-  padding: 1.25rem 1.75rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  overflow-y: auto;
-  max-height: 70vh;
 }
 
 .utc-form-group {
@@ -129,78 +68,16 @@ body {
   line-height: 1.4;
 }
 
-/* Modal form inputs & general controls */
-.utc-input {
-  padding: 0.65rem 0.85rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  font-size: 0.9rem;
-  color: #0f172a;
-  background: #ffffff;
-  outline: none;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.utc-input:focus {
-  border-color: #0284c7;
-  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15);
-}
-
-.utc-modal-foot,
-.utc-modal-footer,
-.utc-modal-actions {
-  padding: 1.25rem 1.75rem;
-  background: #f8fafc;
-  border-top: 1px solid #f1f5f9;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.utc-btn-cancel {
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  color: #475569;
-  padding: 0.6rem 1.25rem;
-  border-radius: 8px;
-  font-weight: 600;
-  font-size: 0.88rem;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.utc-btn-cancel:hover {
-  background: #f1f5f9;
-  color: #1e293b;
-  border-color: #94a3b8;
-}
-
-/* =========================================================================
-   UNIVERSAL RESPONSIVE TABLE CONTAINERS
-   ========================================================================= */
-
-.utc-table-container,
-.utc-table-wrapper,
-.table-container {
-  width: 100%;
-  max-width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: #cbd5e1 transparent;
-}
-
 .utc-table-container::-webkit-scrollbar,
 .utc-table-wrapper::-webkit-scrollbar,
+.utc-classes-table-wrapper::-webkit-scrollbar,
 .table-container::-webkit-scrollbar {
   height: 8px;
 }
 
 .utc-table-container::-webkit-scrollbar-track,
 .utc-table-wrapper::-webkit-scrollbar-track,
+.utc-classes-table-wrapper::-webkit-scrollbar-track,
 .table-container::-webkit-scrollbar-track {
   background: #f8fafc;
   border-radius: 4px;
@@ -208,6 +85,7 @@ body {
 
 .utc-table-container::-webkit-scrollbar-thumb,
 .utc-table-wrapper::-webkit-scrollbar-thumb,
+.utc-classes-table-wrapper::-webkit-scrollbar-thumb,
 .table-container::-webkit-scrollbar-thumb {
   background: #cbd5e1;
   border-radius: 4px;
@@ -215,6 +93,20 @@ body {
 
 .utc-table-container::-webkit-scrollbar-thumb:hover,
 .utc-table-wrapper::-webkit-scrollbar-thumb:hover,
+.utc-classes-table-wrapper::-webkit-scrollbar-thumb:hover,
 .table-container::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
+}
+
+@media (max-width: 1024px) {
+  .utc-pagination {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .utc-form-group label {
+    font-size: 0.82rem;
+  }
 }

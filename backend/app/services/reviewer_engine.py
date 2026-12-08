@@ -4,6 +4,8 @@ from app.models import (
     GraduationProject,
     DefenseCouncil,
     DefenseScheduleSlot,
+    CouncilLiveScore,
+    DefenseMinutesSignature,
     CouncilMember,
     Supervisor,
     AcademicBatch,
@@ -30,7 +32,7 @@ class ReviewerAndCouncilAllocationEngine:
         eligible_q = (
             Q(is_eligible_for_defense=True)
             | Q(supervisor_defense_confirmed=True)
-            | Q(status="DEFENSE_READY")
+            | Q(status__in=["DEFENSE_READY", "WAITING"])
         )
         all_batch_qs = (
             GraduationProject.objects.filter(batch=batch, student__isnull=False)
@@ -43,6 +45,7 @@ class ReviewerAndCouncilAllocationEngine:
         ineligible_ids = list(
             GraduationProject.objects.filter(batch=batch)
             .exclude(council__is_finalized=True)
+            .exclude(status__in=["DEFENDING", "DEFENDED", "PASSED", "FAILED"])
             .filter(
                 ~eligible_q
                 | Q(final_academic_eligibility="INELIGIBLE")
@@ -59,6 +62,8 @@ class ReviewerAndCouncilAllocationEngine:
             all_batch_qs.filter(eligible_q)
             .exclude(final_academic_eligibility="INELIGIBLE")
             .exclude(council__is_finalized=True)
+            .exclude(status__in=["DEFENDING", "PASSED", "FAILED"])
+            .exclude(council__isnull=False, status="DEFENDED")
             .select_related('student__user', 'supervisor__user', 'topic_category')
         )
         skipped_ineligible_count = max(0, total_batch_projects - len(projects))
@@ -90,7 +95,8 @@ class ReviewerAndCouncilAllocationEngine:
             for m in c.members.all():
                 if m.supervisor:
                     sup_ids.add(m.supervisor.id)
-                    rev_candidates.append(m.supervisor)
+                    if m.supervisor.is_active and (not m.user_id or m.user.is_active):
+                        rev_candidates.append(m.supervisor)
             council_supervisors[c.id] = sup_ids
             council_reviewers[c.id] = rev_candidates
 
@@ -156,7 +162,7 @@ class ReviewerAndCouncilAllocationEngine:
                 | set(GP.objects.filter(batch=batch, supervisor__isnull=False).values_list("supervisor_id", flat=True))
                 | set(CM.objects.filter(council__batch=batch, supervisor__isnull=False).values_list("supervisor_id", flat=True))
             )
-            all_batch_sups = list(Supervisor.objects.filter(id__in=batch_sup_ids, is_active=True)) if batch_sup_ids else []
+            all_batch_sups = list(Supervisor.objects.filter(id__in=batch_sup_ids, is_active=True, user__is_active=True)) if batch_sup_ids else []
 
             for c in councils:
                 c_projects = council_assigned_projects[c.id]
@@ -223,68 +229,102 @@ class ReviewerAndCouncilAllocationEngine:
     @classmethod
     def manual_override_reviewer(cls, project_id, council_id, reviewer_id, user=None):
         """Khoa điều chỉnh thủ công Hội đồng & Giảng viên phản biện cho sinh viên"""
-        project = GraduationProject.objects.select_related("supervisor__user", "student", "council").get(id=project_id)
-        council = DefenseCouncil.objects.filter(id=council_id).first() if council_id else None
-        reviewer = Supervisor.objects.filter(id=reviewer_id).first() if reviewer_id else None
+        with transaction.atomic():
+            try:
+                project = (
+                    GraduationProject.objects.select_for_update()
+                    .select_related("supervisor__user", "student__user", "council", "batch")
+                    .get(id=project_id)
+                )
+            except GraduationProject.DoesNotExist:
+                return {"success": False, "error": f"Không tìm thấy hồ sơ đồ án #{project_id}."}
 
-        if project.council and getattr(project.council, "is_finalized", False):
-            return {"success": False, "error": f"Hội đồng hiện tại ({project.council.council_name}) đã chốt điểm nên không thể thay đổi."}
+            council = DefenseCouncil.objects.filter(id=council_id).select_related("batch").first() if council_id else None
+            if council_id and not council:
+                return {"success": False, "error": f"Không tìm thấy Hội đồng #{council_id}."}
 
-        if council and getattr(council, "is_finalized", False):
-            return {"success": False, "error": f"Hội đồng đích ({council.council_name}) đã chốt điểm nên không thể chuyển sinh viên vào."}
+            reviewer = Supervisor.objects.select_related("user").filter(id=reviewer_id).first() if reviewer_id else None
+            if reviewer_id and not reviewer:
+                return {"success": False, "error": f"Không tìm thấy Giảng viên phản biện #{reviewer_id}."}
 
-        # Chỉ cho phép gán vào Hội đồng khi sinh viên đã đủ điều kiện bảo vệ (GĐ6)
-        is_eligible = bool(
-            project.is_eligible_for_defense
-            or project.supervisor_defense_confirmed
-            or project.status in ("DEFENSE_READY", "DEFENDING", "PASSED", "FAILED")
-        )
-        if (council or reviewer) and (
-            not is_eligible
-            or project.deferral_status == "APPROVED"
-            or project.status in ("DEFERRED", "DISQUALIFIED")
-            or project.final_academic_eligibility == "INELIGIBLE"
-        ):
-            reg_no = project.student.registration_no if project.student else f"#{project.id}"
-            return {
-                "success": False,
-                "error": (
-                    f"Sinh viên {reg_no} hiện chưa đủ điều kiện bảo vệ "
-                    f"(trạng thái: {project.get_status_display()}) nên chưa thể gán vào Hội đồng / Phản biện GĐ6."
-                ),
-            }
+            if project.batch and project.batch.is_closed:
+                return {"success": False, "error": f"Đợt {project.batch.batch_code} đã đóng, không thể điều chỉnh."}
 
-        if reviewer and project.supervisor_id == reviewer.id:
-            return {"success": False, "error": "Giảng viên phản biện không được trùng với Giảng viên hướng dẫn!"}
+            if council and project.batch_id and council.batch_id != project.batch_id:
+                return {"success": False, "error": "Hội đồng và đồ án không thuộc cùng một đợt đồ án."}
 
-        if council and project.supervisor_id:
-            if council.members.filter(supervisor_id=project.supervisor_id).exists():
-                sup_name = project.supervisor.user.get_full_name() if project.supervisor else "GVHD"
+            if project.council and getattr(project.council, "is_finalized", False):
+                return {"success": False, "error": f"Hội đồng hiện tại ({project.council.council_name}) đã chốt điểm nên không thể thay đổi."}
+
+            if council and getattr(council, "is_finalized", False):
+                return {"success": False, "error": f"Hội đồng đích ({council.council_name}) đã chốt điểm nên không thể chuyển sinh viên vào."}
+
+            if project.status in ("DEFENDING", "DEFENDED", "PASSED", "FAILED", "DEFERRED", "DISQUALIFIED"):
                 return {
                     "success": False,
-                    "error": f"Xung đột lợi ích (COI): Giảng viên hướng dẫn ({sup_name}) là thành viên của {council.council_name}."
+                    "error": f"Đồ án đang ở trạng thái {project.status}, không thể thay đổi Hội đồng / Phản biện.",
                 }
 
-        if council and reviewer:
-            # Kiểm tra xem GV phản biện có nằm trong hội đồng này không
-            is_member = council.members.filter(supervisor=reviewer).exists()
-            if not is_member:
-                return {"success": False, "error": f"Giảng viên {reviewer.user.get_full_name()} không thuộc {council.council_name}."}
+            if CouncilLiveScore.objects.filter(project=project).exists() or DefenseMinutesSignature.objects.filter(project=project).exists():
+                return {
+                    "success": False,
+                    "error": "Đồ án đã có điểm chấm hoặc chữ ký biên bản Hội đồng, không thể đổi Hội đồng / Phản biện.",
+                }
 
-        old_council_id = project.council_id
-        project.council = council
-        project.reviewer = reviewer
-        project.save(update_fields=["council", "reviewer"])
-
-        # Nếu đổi hoặc gỡ Hội đồng thì xóa slot lịch cũ của hội đồng trước
-        if old_council_id != (council.id if council else None):
-            DefenseScheduleSlot.objects.filter(project=project).delete()
-
-        if user:
-            AuditLog.objects.create(
-                user=user,
-                action_type="evaluation_update",
-                description=f"Khoa đã điều chỉnh thủ công HĐ/Phản biện cho SV {project.student.registration_no}."
+            # Chỉ cho phép gán vào Hội đồng khi sinh viên đã đủ điều kiện bảo vệ (GĐ6)
+            is_eligible = bool(
+                project.is_eligible_for_defense
+                or project.supervisor_defense_confirmed
+                or project.status in ("DEFENSE_READY", "WAITING", "DEFENDED", "PASSED", "FAILED")
             )
+            if (council or reviewer) and (
+                not is_eligible
+                or project.deferral_status == "APPROVED"
+                or project.final_academic_eligibility == "INELIGIBLE"
+            ):
+                reg_no = project.student.registration_no if project.student else f"#{project.id}"
+                return {
+                    "success": False,
+                    "error": (
+                        f"Sinh viên {reg_no} hiện chưa đủ điều kiện bảo vệ "
+                        f"(trạng thái: {project.get_status_display()}) nên chưa thể gán vào Hội đồng / Phản biện GĐ6."
+                    ),
+                }
 
-        return {"success": True, "message": "Điều chỉnh thủ công Hội đồng & Phản biện thành công."}
+            if reviewer:
+                if not reviewer.is_active or (reviewer.user_id and not reviewer.user.is_active):
+                    return {"success": False, "error": "Giảng viên phản biện được chọn hiện đang ngừng hoạt động."}
+                if project.supervisor_id == reviewer.id or (
+                    project.supervisor and project.supervisor.user_id and reviewer.user_id == project.supervisor.user_id
+                ):
+                    return {"success": False, "error": "Giảng viên phản biện không được trùng với Giảng viên hướng dẫn!"}
+
+            if council and project.supervisor_id:
+                sup_uid = project.supervisor.user_id if project.supervisor else None
+                coi_q = Q(supervisor_id=project.supervisor_id)
+                if sup_uid:
+                    coi_q = coi_q | Q(user_id=sup_uid)
+                if council.members.filter(coi_q).exists():
+                    sup_name = project.supervisor.user.get_full_name() if project.supervisor else "GVHD"
+                    return {
+                        "success": False,
+                        "error": f"Xung đột lợi ích (COI): Giảng viên hướng dẫn ({sup_name}) là thành viên của {council.council_name}."
+                    }
+
+            old_council_id = project.council_id
+            project.council = council
+            project.reviewer = reviewer
+            project.save(update_fields=["council", "reviewer"])
+
+            # Nếu đổi hoặc gỡ Hội đồng thì xóa slot lịch cũ của hội đồng trước
+            if old_council_id != (council.id if council else None):
+                DefenseScheduleSlot.objects.filter(project=project).delete()
+
+            if user and project.student_id:
+                AuditLog.objects.create(
+                    user=user,
+                    action_type="evaluation_update",
+                    description=f"Khoa đã điều chỉnh thủ công HĐ/Phản biện cho SV {project.student.registration_no}."
+                )
+
+            return {"success": True, "message": "Điều chỉnh thủ công Hội đồng & Phản biện thành công."}

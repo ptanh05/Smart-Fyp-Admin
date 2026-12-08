@@ -141,7 +141,11 @@ export const BatchProgressBar: React.FC<Props> = ({
         <div className="utc-bpb-empty-icon">📭</div>
         <div className="utc-bpb-empty-text">
           <strong>Chưa có đợt đồ án nào đang hoạt động</strong>
-          <span>Liên hệ Khoa CNTT để được thêm vào đợt đồ án hiện tại.</span>
+          <span>
+            {variant === 'admin'
+              ? 'Vui lòng tạo mới hoặc kích hoạt một đợt ĐATN trong mục GĐ1: Đợt & Bộ Môn.'
+              : 'Liên hệ Khoa CNTT để được thêm vào đợt đồ án hiện tại.'}
+          </span>
         </div>
       </div>
     );

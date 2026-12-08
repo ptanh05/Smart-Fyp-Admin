@@ -21,7 +21,7 @@ export const SelectedBatchProgress: React.FC<SelectedBatchProgressProps> = ({
 
   selectedBatchRef.current = batchId;
 
-  const fetchProgress = useCallback(async () => {
+  const fetchProgress = useCallback(async (background = false) => {
     if (!batchId) {
       setProgress(null);
       setLoading(false);
@@ -29,8 +29,9 @@ export const SelectedBatchProgress: React.FC<SelectedBatchProgressProps> = ({
     }
 
     const requestedBatchId = batchId;
-    setProgress(null);
-    setLoading(true);
+    if (!background) {
+      setLoading(true);
+    }
 
     try {
       const response = await apiClient.get(`/admin/batches/${requestedBatchId}/progress/`);
@@ -42,7 +43,9 @@ export const SelectedBatchProgress: React.FC<SelectedBatchProgressProps> = ({
     } catch (error) {
       if (selectedBatchRef.current === requestedBatchId) {
         console.error(`Failed to load progress for batch ${requestedBatchId}:`, error);
-        setProgress(null);
+        if (!background) {
+          setProgress(null);
+        }
       }
     } finally {
       if (selectedBatchRef.current === requestedBatchId) {
@@ -52,18 +55,20 @@ export const SelectedBatchProgress: React.FC<SelectedBatchProgressProps> = ({
   }, [batchId]);
 
   useEffect(() => {
-    void fetchProgress();
-    const timer = window.setInterval(() => void fetchProgress(), 15000);
+    setProgress(null);
+    void fetchProgress(false);
+    const timer = window.setInterval(() => void fetchProgress(true), 90000);
     const refreshWhenVisible = () => {
-      if (document.visibilityState === 'visible') void fetchProgress();
+      if (document.visibilityState === 'visible') void fetchProgress(true);
     };
+    const handleWindowFocus = () => void fetchProgress(true);
 
-    window.addEventListener('focus', fetchProgress);
+    window.addEventListener('focus', handleWindowFocus);
     document.addEventListener('visibilitychange', refreshWhenVisible);
 
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener('focus', fetchProgress);
+      window.removeEventListener('focus', handleWindowFocus);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
   }, [fetchProgress]);
@@ -75,7 +80,7 @@ export const SelectedBatchProgress: React.FC<SelectedBatchProgressProps> = ({
       data={progress}
       loading={loading}
       variant="admin"
-      onRefresh={fetchProgress}
+      onRefresh={() => void fetchProgress(false)}
       title={title}
     />
   );

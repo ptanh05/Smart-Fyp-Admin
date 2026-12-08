@@ -1,0 +1,282 @@
+.utc-toast-host {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 20000;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(420px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.utc-toast-card {
+  pointer-events: auto;
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 14px 15px;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #e2e8f0;
+  border-left-width: 4px;
+  box-shadow: 0 12px 30px -6px rgba(15, 23, 42, 0.16), 0 4px 10px -2px rgba(15, 23, 42, 0.08);
+  animation: utcToastSlideIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.utc-toast-card.is-exiting {
+  opacity: 0;
+  transform: translateX(28px) scale(0.97);
+}
+
+.utc-toast-icon-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.utc-toast-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.utc-toast-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
+}
+
+.utc-toast-message {
+  font-size: 0.87rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: #334155;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.utc-toast-close-btn {
+  background: transparent;
+  border: none;
+  color: #64748b;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.utc-toast-close-btn:hover {
+  background: rgba(15, 23, 42, 0.07);
+  color: #0f172a;
+}
+
+.utc-toast-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  transform-origin: left center;
+  animation: utcToastProgress linear forwards;
+  opacity: 0.85;
+}
+
+.utc-toast-card:hover .utc-toast-progress {
+  animation-play-state: paused;
+}
+
+/* Variants */
+.utc-toast-card.is-success {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+  border-left-color: #16a34a;
+}
+.utc-toast-card.is-success .utc-toast-icon-badge {
+  background: #dcfce7;
+  color: #15803d;
+}
+.utc-toast-card.is-success .utc-toast-title {
+  color: #166534;
+}
+.utc-toast-card.is-success .utc-toast-message {
+  color: #14532d;
+}
+.utc-toast-card.is-success .utc-toast-progress {
+  background: #16a34a;
+}
+
+.utc-toast-card.is-error {
+  background: #fef2f2;
+  border-color: #fecaca;
+  border-left-color: #dc2626;
+}
+.utc-toast-card.is-error .utc-toast-icon-badge {
+  background: #fee2e2;
+  color: #dc2626;
+}
+.utc-toast-card.is-error .utc-toast-title {
+  color: #991b1b;
+}
+.utc-toast-card.is-error .utc-toast-message {
+  color: #7f1d1d;
+}
+.utc-toast-card.is-error .utc-toast-progress {
+  background: #dc2626;
+}
+
+.utc-toast-card.is-warning {
+  background: #fffbeb;
+  border-color: #fde68a;
+  border-left-color: #d97706;
+}
+.utc-toast-card.is-warning .utc-toast-icon-badge {
+  background: #fef3c7;
+  color: #b45309;
+}
+.utc-toast-card.is-warning .utc-toast-title {
+  color: #92400e;
+}
+.utc-toast-card.is-warning .utc-toast-message {
+  color: #78350f;
+}
+.utc-toast-card.is-warning .utc-toast-progress {
+  background: #d97706;
+}
+
+.utc-toast-card.is-info {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  border-left-color: #0284c7;
+}
+.utc-toast-card.is-info .utc-toast-icon-badge {
+  background: #dbeafe;
+  color: #0369a1;
+}
+.utc-toast-card.is-info .utc-toast-title {
+  color: #075985;
+}
+.utc-toast-card.is-info .utc-toast-message {
+  color: #0c4a6e;
+}
+.utc-toast-card.is-info .utc-toast-progress {
+  background: #0284c7;
+}
+
+/* Dark theme support */
+[data-theme='dark'] .utc-toast-card {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+}
+[data-theme='dark'] .utc-toast-close-btn {
+  color: #94a3b8;
+}
+[data-theme='dark'] .utc-toast-close-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+}
+[data-theme='dark'] .utc-toast-card.is-success {
+  background: #052e16;
+  border-color: #166534;
+  border-left-color: #22c55e;
+}
+[data-theme='dark'] .utc-toast-card.is-success .utc-toast-icon-badge {
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+}
+[data-theme='dark'] .utc-toast-card.is-success .utc-toast-title,
+[data-theme='dark'] .utc-toast-card.is-success .utc-toast-message {
+  color: #bbf7d0;
+}
+[data-theme='dark'] .utc-toast-card.is-error {
+  background: #350d0d;
+  border-color: #7f1d1d;
+  border-left-color: #ef4444;
+}
+[data-theme='dark'] .utc-toast-card.is-error .utc-toast-icon-badge {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+}
+[data-theme='dark'] .utc-toast-card.is-error .utc-toast-title,
+[data-theme='dark'] .utc-toast-card.is-error .utc-toast-message {
+  color: #fecaca;
+}
+[data-theme='dark'] .utc-toast-card.is-warning {
+  background: #331f05;
+  border-color: #78350f;
+  border-left-color: #f59e0b;
+}
+[data-theme='dark'] .utc-toast-card.is-warning .utc-toast-icon-badge {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+[data-theme='dark'] .utc-toast-card.is-warning .utc-toast-title,
+[data-theme='dark'] .utc-toast-card.is-warning .utc-toast-message {
+  color: #fde68a;
+}
+[data-theme='dark'] .utc-toast-card.is-info {
+  background: #0b1f3a;
+  border-color: #1e3a8a;
+  border-left-color: #38bdf8;
+}
+[data-theme='dark'] .utc-toast-card.is-info .utc-toast-icon-badge {
+  background: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+}
+[data-theme='dark'] .utc-toast-card.is-info .utc-toast-title,
+[data-theme='dark'] .utc-toast-card.is-info .utc-toast-message {
+  color: #bae6fd;
+}
+
+@keyframes utcToastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(36px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes utcToastProgress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (max-width: 480px) {
+  .utc-toast-host {
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+
+  .utc-toast-card {
+    padding: 12px;
+  }
+}

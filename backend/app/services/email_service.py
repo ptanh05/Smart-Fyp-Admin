@@ -14,7 +14,9 @@ class EmailNotificationService:
         except AcademicBatch.DoesNotExist:
             return {"success": False, "error": "Batch not found", "emails_sent": 0}
 
-        projects = GraduationProject.objects.filter(batch=batch).select_related('student__user', 'supervisor__user')
+        projects = GraduationProject.objects.filter(
+            batch=batch, student__isnull=False, supervisor__isnull=False
+        ).select_related('student__user', 'student__course_class', 'supervisor__user')
         if not projects.exists():
             return {"success": False, "error": "No allocated projects found for this batch", "emails_sent": 0}
 

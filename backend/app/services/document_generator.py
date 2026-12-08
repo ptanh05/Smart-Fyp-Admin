@@ -15,10 +15,44 @@ from app.models import (
     CouncilLiveScore,
     AcademicBatch,
     CourseClass,
-    Student
+    EvaluationPolicy,
+    Student,
+    convert_score_to_utc_grade,
 )
+from app.services.batch_progress import vietnam_local_date
 
 class DocumentGenerationService:
+
+    @staticmethod
+    def _compute_in_memory_summary(proj, policy=None):
+        existing = getattr(proj, "final_grade_summary", None)
+        if existing is not None:
+            return existing
+        sup_score = proj.supervisor_score
+        rev_score = proj.reviewer_score
+        scores_qs = CouncilLiveScore.objects.filter(project=proj)
+        if proj.council_id:
+            scores_qs = scores_qs.filter(council_id=proj.council_id)
+        scores = list(scores_qs)
+        cou_avg = round(sum(s.total_score for s in scores) / len(scores), 2) if scores else None
+        summary = FinalGradeSummary(
+            project=proj,
+            supervisor_score=sup_score,
+            reviewer_score=rev_score,
+            council_avg_score=cou_avg,
+        )
+        if sup_score is not None and rev_score is not None and cou_avg is not None:
+            w_sup = policy.weight_supervisor if policy else 0.3
+            w_rev = policy.weight_reviewer if policy else 0.2
+            w_cou = policy.weight_council if policy else 0.5
+            score10 = round((sup_score * w_sup) + (rev_score * w_rev) + (cou_avg * w_cou), 2)
+            score4, letter, classification, is_passed = convert_score_to_utc_grade(score10)
+            summary.final_score_10 = score10
+            summary.final_score_4 = score4
+            summary.final_letter_grade = letter
+            summary.classification = classification
+            summary.is_passed = is_passed
+        return summary
 
     @staticmethod
     def generate_to_trinh_docx(council_id):
@@ -231,6 +265,21 @@ class DocumentGenerationService:
         sup_title = sup.academic_title or '' if sup else ''
         sup_name = sup.user.get_full_name() if (sup and sup.user) else "Chưa phân công GV"
         sup_dept = sup.department_name or 'Khoa CNTT' if sup else 'Khoa CNTT'
+        review_status_labels = {
+            "APPROVED": "KHOA ĐÃ PHÊ DUYỆT (Approved)",
+            "GV_CONFIRMED": "GVHD ĐÃ XÁC NHẬN (Chờ Khoa phê duyệt)",
+            "REVISION_REQUIRED": "YÊU CẦU CHỈNH SỬA ĐỀ CƯƠNG",
+            "REVISION": "YÊU CẦU CHỈNH SỬA ĐỀ CƯƠNG",
+            "REJECTED": "KHÔNG ĐƯỢC PHÊ DUYỆT",
+            "SUBMITTED": "ĐÃ NỘP ĐỀ CƯƠNG (Chờ GVHD duyệt)",
+            "DRAFT": "BẢN NHÁP / CHỜ NỘP",
+        }
+        review_label = review_status_labels.get(
+            proj.topic_review_status,
+            proj.get_topic_review_status_display()
+            if hasattr(proj, "get_topic_review_status_display")
+            else (proj.topic_review_status or "CHƯA CẬP NHẬT"),
+        )
         runs_data = [
             f"1. Họ và tên sinh viên: {st_name}\n",
             f"   Mã số sinh viên: {st_reg}       Lớp: {st_class}\n",
@@ -239,7 +288,7 @@ class DocumentGenerationService:
             f"3. Tên đề tài tốt nghiệp:\n",
             f"   - Tên tiếng Việt: {proj.topic_title_vi}\n",
             f"   - Tên tiếng Anh: {proj.topic_title_en or '(Đang cập nhật)'}\n",
-            f"4. Trạng thái phê duyệt: KHOA ĐÃ PHÊ DUYỆT (Approved)\n",
+            f"4. Trạng thái phê duyệt: {review_label}\n",
             f"5. Nhiệm vụ và yêu cầu của đề tài:\n",
             f"   - Nghiên cứu khảo sát bài toán thực tế và xây dựng kiến trúc hệ thống.\n",
             f"   - Lập trình cài đặt thử nghiệm, kiểm thử tính năng hoàn thiện.\n",
@@ -274,9 +323,10 @@ class DocumentGenerationService:
         Sinh file Excel Biên bản chấm điểm Hội đồng bảo vệ đồ án tốt nghiệp.
         """
         council = DefenseCouncil.objects.select_related('batch').get(id=council_id)
+        policy = EvaluationPolicy.objects.filter(batch=council.batch).first()
         projects = list(
-            GraduationProject.objects.filter(council=council)
-            .select_related('student__user', 'supervisor__user', 'reviewer__user')
+            GraduationProject.objects.filter(council=council, student__isnull=False)
+            .select_related('student__user', 'supervisor__user', 'reviewer__user', 'final_grade_summary')
             .order_by('student__registration_no')
         )
 
@@ -345,15 +395,14 @@ class DocumentGenerationService:
             sup_name = proj.supervisor.user.get_full_name() if proj.supervisor else ""
             rev_name = proj.reviewer.user.get_full_name() if proj.reviewer else ""
 
-            summary = getattr(proj, 'final_grade_summary', None)
-            if not summary:
-                summary, _ = FinalGradeSummary.objects.get_or_create(project=proj)
-                summary.supervisor_score = proj.supervisor_score
-                summary.reviewer_score = proj.reviewer_score
-                scores = list(CouncilLiveScore.objects.filter(project=proj))
-                if scores:
-                    summary.council_avg_score = round(sum(s.total_score for s in scores) / len(scores), 2)
-                summary.calculate_and_save()
+            summary = DocumentGenerationService._compute_in_memory_summary(proj, policy=policy)
+            is_deferred = (proj.deferral_status == "APPROVED" or proj.status == "DEFERRED")
+            if is_deferred:
+                verdict = "Bảo lưu"
+            elif summary.final_score_10 is None:
+                verdict = "Chưa chấm"
+            else:
+                verdict = "Đạt" if summary.is_passed else "Không đạt"
 
             row_data = [
                 stt,
@@ -369,7 +418,7 @@ class DocumentGenerationService:
                 summary.final_score_10 if summary.final_score_10 is not None else "",
                 summary.final_score_4 if summary.final_score_4 is not None else "",
                 summary.final_letter_grade or "",
-                "Đạt" if summary.is_passed else "Không đạt"
+                verdict,
             ]
 
             for c_idx, val in enumerate(row_data, start=1):
@@ -393,9 +442,10 @@ class DocumentGenerationService:
         Bao gồm toàn bộ đề tài, điểm số và danh sách sinh viên BẢO LƯU đồ án.
         """
         batch = AcademicBatch.objects.get(id=batch_id)
+        policy = EvaluationPolicy.objects.filter(batch=batch).first()
         projects = list(
-            GraduationProject.objects.filter(batch=batch)
-            .select_related('student__user', 'supervisor__user', 'final_grade_summary')
+            GraduationProject.objects.filter(batch=batch, student__isnull=False)
+            .select_related('student__user', 'supervisor__user', 'council', 'final_grade_summary')
             .order_by('student__registration_no')
         )
 
@@ -421,9 +471,9 @@ class DocumentGenerationService:
         for stt, proj in enumerate(projects, start=1):
             row_idx += 1
             std = proj.student
-            summary = getattr(proj, 'final_grade_summary', None)
-            is_deferred = (proj.deferral_status == "APPROVED")
-            
+            summary = DocumentGenerationService._compute_in_memory_summary(proj, policy=policy)
+            is_deferred = (proj.deferral_status == "APPROVED" or proj.status == "DEFERRED")
+
             if is_deferred:
                 verdict = "Bảo lưu"
             elif summary is None or summary.final_score_10 is None:
@@ -432,7 +482,7 @@ class DocumentGenerationService:
                 verdict = "Đạt"
             else:
                 verdict = "Không đạt"
-            note = f"Đơn bảo lưu: {proj.deferral_reason}" if is_deferred else (proj.ineligibility_reason or "")
+            note = f"Đơn bảo lưu: {proj.deferral_reason or 'Đã duyệt'}" if is_deferred else (proj.ineligibility_reason or "")
 
             row_data = [
                 stt,
@@ -441,8 +491,8 @@ class DocumentGenerationService:
                 std.get_education_program_display(),
                 proj.topic_title_vi,
                 proj.supervisor.user.get_full_name() if proj.supervisor else "",
-                summary.final_score_10 if (summary and not is_deferred) else "",
-                summary.final_score_4 if (summary and not is_deferred) else "",
+                summary.final_score_10 if (summary and not is_deferred and summary.final_score_10 is not None) else "",
+                summary.final_score_4 if (summary and not is_deferred and summary.final_score_4 is not None) else "",
                 summary.final_letter_grade if (summary and not is_deferred) else "",
                 verdict,
                 note
@@ -470,6 +520,7 @@ class DocumentGenerationService:
         Nếu không có: xuất file có nhiều sheet (mỗi sheet 1 lớp) + 1 sheet tổng hợp toàn đợt.
         """
         batch = AcademicBatch.objects.get(id=batch_id)
+        policy = EvaluationPolicy.objects.filter(batch=batch).first()
 
         if course_class_id:
             classes = list(CourseClass.objects.filter(id=course_class_id, batch=batch))
@@ -572,17 +623,8 @@ class DocumentGenerationService:
                 rev_name = proj.reviewer.user.get_full_name() if proj.reviewer else ""
                 council_name = proj.council.council_name if proj.council else ""
 
-                summary = getattr(proj, "final_grade_summary", None)
-                if not summary and (proj.supervisor_score is not None or proj.reviewer_score is not None):
-                    summary, _ = FinalGradeSummary.objects.get_or_create(project=proj)
-                    summary.supervisor_score = proj.supervisor_score
-                    summary.reviewer_score = proj.reviewer_score
-                    scores = list(CouncilLiveScore.objects.filter(project=proj))
-                    if scores:
-                        summary.council_avg_score = round(sum(s.total_score for s in scores) / len(scores), 2)
-                    summary.calculate_and_save()
-
-                is_deferred = (proj.deferral_status == "APPROVED")
+                summary = DocumentGenerationService._compute_in_memory_summary(proj, policy=policy)
+                is_deferred = (proj.deferral_status == "APPROVED" or proj.status == "DEFERRED")
                 if is_deferred:
                     deferred_count += 1
                     verdict = "Bảo lưu"
@@ -661,7 +703,7 @@ class DocumentGenerationService:
 
             # Signatures block
             row_idx += 2
-            today = timezone.now()
+            today = vietnam_local_date()
             ws.merge_cells(f"M{row_idx}:Q{row_idx}")
             c_date = ws[f"M{row_idx}"]
             c_date.value = f"Hà Nội, ngày {today.day} tháng {today.month} năm {today.year}"
@@ -692,7 +734,7 @@ class DocumentGenerationService:
             target_cls = classes[0]
             ws = wb.create_sheet(title=f"Lớp {target_cls.class_code[:25]}")
             projs = list(
-                GraduationProject.objects.filter(batch=batch, student__course_class=target_cls)
+                GraduationProject.objects.filter(batch=batch, student__isnull=False, student__course_class=target_cls)
                 .select_related("student__user", "supervisor__user", "reviewer__user", "council", "final_grade_summary")
                 .order_by("student__registration_no")
             )
@@ -703,7 +745,7 @@ class DocumentGenerationService:
             # Sheet 1: Tổng hợp toàn đợt
             ws_all = wb.create_sheet(title="Toàn đợt")
             all_projs = list(
-                GraduationProject.objects.filter(batch=batch)
+                GraduationProject.objects.filter(batch=batch, student__isnull=False)
                 .select_related("student__user", "supervisor__user", "reviewer__user", "council", "final_grade_summary", "student__course_class")
                 .order_by("student__course_class__class_code", "student__registration_no")
             )

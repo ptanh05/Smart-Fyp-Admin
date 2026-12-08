@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
 import { formatDepartmentName } from '../../utils/nameHelper';
+import { notify, notifyError, confirmDialog } from '../../utils/notify';
 import './SupervisorsPage.css';
 
 export const UTC_RESEARCH_AREAS = [
@@ -27,6 +28,7 @@ export interface SupervisorProfile {
   academic_rank_multiplier: number;
   phone_number: string;
   research_interest: string;
+  topic_areas?: Array<{ id: number; code?: string; name: string }>;
   academic_background?: string;
   is_external: boolean;
   quota_info?: {
@@ -166,10 +168,13 @@ export const SupervisorsPage: React.FC = () => {
 
     setSupPhone(sup.phone_number || '');
     
-    // Parse existing research interests into checkbox selections
+    // Parse existing research interests into checkbox selections (split strictly on ';' because area names contain ',')
     const raw = sup.research_interest || '';
-    const parsed = raw.split(/[;,]/).map((s) => s.trim()).filter(Boolean);
-    setSelectedAreas(parsed);
+    const parsedFromString = raw.split(';').map((s) => s.trim()).filter(Boolean);
+    const parsedFromAreas = Array.isArray(sup.topic_areas) && sup.topic_areas.length > 0
+      ? sup.topic_areas.map((a) => a.name).filter(Boolean)
+      : [];
+    setSelectedAreas(parsedFromAreas.length > 0 ? parsedFromAreas : parsedFromString);
     setSupErrors({});
     setSupTouched({});
     setNotification(null);
@@ -209,7 +214,7 @@ export const SupervisorsPage: React.FC = () => {
         department_id: supDeptId ? Number(supDeptId) : null,
         academic_rank_multiplier: supMultiplier,
         research_interest: interestString,
-        ...(matchedTopicIds.length > 0 ? { topic_area_ids: matchedTopicIds } : {}),
+        topic_area_ids: matchedTopicIds,
         phone_number: supPhone.trim()
       });
 
@@ -511,7 +516,8 @@ export const SupervisorsPage: React.FC = () => {
               </div>
 
               <form onSubmit={handleSaveSupervisor}>
-                <div className="utc-form-grid">
+                <div className="utc-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                  <div className="utc-form-grid">
                   <div className="utc-form-group">
                     <label>Học Vị / Học Hàm (*):</label>
                     <select
@@ -592,10 +598,10 @@ export const SupervisorsPage: React.FC = () => {
                 </div>
 
                 <div className="utc-form-group">
-                  <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span>Hướng Nghiên Cứu Chuyên Sâu (Chọn từ danh sách 7 hướng chuẩn khoa) <span style={{ color: '#dc2626' }}>*</span>:</span>
+                  <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                    <span>Hướng Nghiên Cứu Chuyên Sâu (Chọn từ danh sách {topicAreas.filter((a) => a.is_active).length || UTC_RESEARCH_AREAS.length} hướng chuẩn khoa) <span style={{ color: '#dc2626' }}>*</span>:</span>
                     <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600 }}>
-                      {selectedAreas.length}/7 hướng đã chọn
+                      {selectedAreas.length}/{topicAreas.filter((a) => a.is_active).length || UTC_RESEARCH_AREAS.length} hướng đã chọn
                     </span>
                   </label>
                   
@@ -661,6 +667,7 @@ export const SupervisorsPage: React.FC = () => {
                     💡 Sinh viên và Khoa sẽ dựa vào các hướng nghiên cứu được tích chọn này để ghép cặp đề tài và phân công nguyện vọng.
                   </small>
                 </div>
+                </div>
 
                 <div className="utc-modal-foot">
                   <button
@@ -718,13 +725,15 @@ export const SupervisorsPage: React.FC = () => {
                       setAreaName('');
                       setAreaDesc('');
                       await fetchTopicAreas();
+                      notify.success(editingAreaId ? 'Đã cập nhật chuyên ngành thành công!' : 'Đã thêm chuyên ngành mới thành công!');
                     } catch (err: any) {
-                      alert('Lỗi lưu chuyên ngành: ' + (err.response?.data?.detail || err.message));
+                      notifyError('Lỗi lưu chuyên ngành', err);
                     } finally {
                       setSavingArea(false);
                     }
                   }}
-                  style={{ display: 'grid', gridTemplateColumns: '130px 1fr 1fr auto', gap: '8px', alignItems: 'end', padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}
+                  className="utc-resp-grid-topic-area"
+                  style={{ padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}
                 >
                   <div>
                     <label style={{ fontSize: '0.78rem', fontWeight: 600 }}>Mã CN (*)</label>
@@ -748,7 +757,7 @@ export const SupervisorsPage: React.FC = () => {
                   </div>
                 </form>
 
-                <div style={{ maxHeight: '320px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                <div style={{ maxHeight: '320px', overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
                   <table className="m-stagger utc-custom-table" style={{ width: '100%' }}>
                     <thead>
                       <tr>
@@ -786,8 +795,13 @@ export const SupervisorsPage: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await apiClient.patch(`/admin/topic-areas/${a.id}/`, { is_active: !a.is_active });
-                                  fetchTopicAreas();
+                                  try {
+                                    await apiClient.patch(`/admin/topic-areas/${a.id}/`, { is_active: !a.is_active });
+                                    await fetchTopicAreas();
+                                    notify.success(a.is_active ? `Đã ẩn chuyên ngành "${a.name}".` : `Đã hiển thị chuyên ngành "${a.name}".`);
+                                  } catch (err: any) {
+                                    notifyError('Không thể cập nhật trạng thái chuyên ngành', err);
+                                  }
                                 }}
                                 className="utc-btn-cancel"
                                 style={{ padding: '4px 10px', fontSize: '0.78rem', whiteSpace: 'nowrap' }}
@@ -797,12 +811,21 @@ export const SupervisorsPage: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  if (!confirm(`Xóa chuyên ngành '${a.name}'?`)) return;
+                                  const ok = await confirmDialog(
+                                    `Bạn có chắc chắn muốn xóa chuyên ngành "${a.name}" (${a.code})?`,
+                                    {
+                                      title: 'Xóa chuyên ngành',
+                                      confirmText: 'Xóa chuyên ngành',
+                                      danger: true,
+                                    }
+                                  );
+                                  if (!ok) return;
                                   try {
                                     await apiClient.delete(`/admin/topic-areas/${a.id}/`);
-                                    fetchTopicAreas();
+                                    await fetchTopicAreas();
+                                    notify.success(`Đã xóa chuyên ngành "${a.name}".`);
                                   } catch (err: any) {
-                                    alert(err.response?.data?.detail || err.message);
+                                    notifyError('Lỗi xóa chuyên ngành', err);
                                   }
                                 }}
                                 className="utc-btn-cancel"

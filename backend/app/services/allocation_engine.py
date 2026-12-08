@@ -27,7 +27,15 @@ class MinCostMaxFlowAllocationEngine:
         "IN_PROGRESS",
         "DEFENSE_READY",
         "DEFENSE_COMPLETED",
+        "WAITING",
+        "DEFENDING",
+        "DEFENDED",
+        "PASSED",
+        "FAILED",
+        "DEFERRED",
+        "DISQUALIFIED",
         "COMPLETED",
+        "OUTLINE_APPROVED",
         "TOPIC_APPROVED",
     }
 
@@ -395,9 +403,15 @@ class MinCostMaxFlowAllocationEngine:
                         "reason": reason
                     })
 
-            # Cập nhật số lượng đã phân công
+            # Cập nhật số lượng đã phân công (chỉ tính SV thực, loại trừ đề tài mở & DISQUALIFIED/DEFERRED)
             for q in quotas:
-                actual_assigned = GraduationProject.objects.filter(batch=batch, supervisor=q.supervisor).count()
+                actual_assigned = (
+                    GraduationProject.objects.filter(
+                        batch=batch, supervisor=q.supervisor, student__isnull=False
+                    )
+                    .exclude(status__in=["DISQUALIFIED", "DEFERRED"])
+                    .count()
+                )
                 q.current_assigned = actual_assigned
                 q.save(update_fields=["current_assigned"])
 
@@ -421,45 +435,58 @@ class MinCostMaxFlowAllocationEngine:
     @classmethod
     def finalize_allocation(cls, batch_id, user=None):
         """Khoa chốt phân công đề tài (Bước 17)"""
-        batch = AcademicBatch.objects.get(id=batch_id)
+        with transaction.atomic():
+            batch = AcademicBatch.objects.select_for_update().get(id=batch_id)
+            if batch.is_closed or batch.current_stage == "COMPLETED":
+                return {
+                    "success": False,
+                    "error": f"Đợt đồ án {batch.batch_code} đã đóng, không thể chốt phân công."
+                }
 
-        if getattr(batch, "supplementary_open", False):
-            return {
-                "success": False,
-                "error": "Đợt đồ án đang mở đăng ký bổ sung. Vui lòng chốt phân công bổ sung trước khi khóa danh sách."
-            }
+            if getattr(batch, "supplementary_open", False):
+                return {
+                    "success": False,
+                    "error": "Đợt đồ án đang mở đăng ký bổ sung. Vui lòng chốt phân công bổ sung trước khi khóa danh sách."
+                }
 
-        from app.services.stage_deadline_enforcement import enforce_batch_stage_deadlines
-        enforce_batch_stage_deadlines(batch, actor_user=user, max_stage=2)
+            from app.services.stage_deadline_enforcement import enforce_batch_stage_deadlines
+            enforce_batch_stage_deadlines(batch, actor_user=user, max_stage=2)
 
-        allocated_qs = GraduationProject.objects.filter(batch=batch, supervisor__isnull=False)
-        if not allocated_qs.exists():
-            return {
-                "success": False,
-                "error": "Không thể chốt phân công vì chưa có sinh viên nào được phân công Giảng viên hướng dẫn."
-            }
-
-        allocated_student_ids = set(allocated_qs.values_list("student_id", flat=True))
-        unassigned_count = (
-            Student.objects.filter(academic_batch=batch, user__is_active=True)
-            .exclude(id__in=allocated_student_ids)
-            .count()
-        )
-        if unassigned_count > 0:
-            return {
-                "success": False,
-                "error": f"Không thể chốt phân công vì vẫn còn {unassigned_count} sinh viên chưa được phân công Giảng viên hướng dẫn."
-            }
-
-        batch.current_stage = "PHASE_2_LOCKED"
-        batch.save(update_fields=["current_stage"])
-
-        if user:
-            AuditLog.objects.create(
-                user=user,
-                action_type="supervisor_request_update",
-                description=f"Khoa đã chốt phân công giảng viên hướng dẫn cho Đợt {batch.batch_code}."
+            allocated_qs = (
+                GraduationProject.objects.filter(
+                    batch=batch, supervisor__isnull=False, student__isnull=False
+                )
+                .exclude(status__in=["DISQUALIFIED", "DEFERRED"])
             )
+            if not allocated_qs.exists():
+                transaction.set_rollback(True)
+                return {
+                    "success": False,
+                    "error": "Không thể chốt phân công vì chưa có sinh viên nào được phân công Giảng viên hướng dẫn."
+                }
+
+            allocated_student_ids = set(allocated_qs.values_list("student_id", flat=True))
+            unassigned_count = (
+                Student.objects.filter(academic_batch=batch, user__is_active=True)
+                .exclude(id__in=allocated_student_ids)
+                .count()
+            )
+            if unassigned_count > 0:
+                transaction.set_rollback(True)
+                return {
+                    "success": False,
+                    "error": f"Không thể chốt phân công vì vẫn còn {unassigned_count} sinh viên chưa được phân công Giảng viên hướng dẫn."
+                }
+
+            batch.current_stage = "PHASE_2_LOCKED"
+            batch.save(update_fields=["current_stage"])
+
+            if user:
+                AuditLog.objects.create(
+                    user=user,
+                    action_type="supervisor_request_update",
+                    description=f"Khoa đã chốt phân công giảng viên hướng dẫn cho Đợt {batch.batch_code}."
+                )
         return {"success": True, "message": "Đã chốt danh sách phân công GVHD thành công."}
 
     @classmethod

@@ -8,8 +8,8 @@ export const auditApi = {
     action_type?: string;
     group?: number;
     user?: number;
-  }): Promise<{ results: AuditLog[]; count: number }> {
-    const response = await apiClient.get<{ results: AuditLog[]; count: number }>('/audit-logs/', { params });
+  }): Promise<{ results: AuditLog[]; count: number; next?: string | null; previous?: string | null }> {
+    const response = await apiClient.get<{ results: AuditLog[]; count: number; next?: string | null; previous?: string | null }>('/audit-logs/', { params });
     return response.data;
   },
 

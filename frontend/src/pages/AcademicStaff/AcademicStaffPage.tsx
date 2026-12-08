@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
 import { formatFullName } from '../../utils/nameHelper';
+import { notify, notifyError, confirmDialog, promptDialog, getBlobErrorMessage } from '../../utils/notify';
 import './AcademicStaffPage.css';
 
 interface ProjectEligibility {
@@ -94,6 +95,7 @@ export const AcademicStaffPage: React.FC = () => {
   const [searchGrade, setSearchGrade] = useState('');
   const [batchInfo, setBatchInfo] = useState<any>(null);
   const [showPrintModal, setShowPrintModal] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   // Fetch initial Batches
   const fetchBatches = async () => {
@@ -119,7 +121,8 @@ export const AcademicStaffPage: React.FC = () => {
     try {
       setLoadingEligibility(true);
       const res = await apiClient.get(`/admin/projects/?batch_id=${selectedBatchId}`);
-      setEligibilityProjects(Array.isArray(res.data) ? res.data : (res.data?.results || []));
+      const rows = Array.isArray(res.data) ? res.data : (res.data?.results || []);
+      setEligibilityProjects(rows.filter((p: any) => Boolean(p.student_reg_no || p.student)));
     } catch (err) {
       console.error(err);
       setEligibilityProjects([]);
@@ -176,9 +179,10 @@ export const AcademicStaffPage: React.FC = () => {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       setImportResult(res.data);
+      notify.success('Đã import file xét điều kiện thành công!');
       fetchEligibilityProjects();
     } catch (err: any) {
-      alert('Lỗi import file xét điều kiện: ' + (err.response?.data?.detail || err.message));
+      notifyError('Lỗi import file xét điều kiện', err);
     } finally {
       setImporting(false);
     }
@@ -193,63 +197,92 @@ export const AcademicStaffPage: React.FC = () => {
         decision: 'FORCE_APPROVE',
         reason: forceReason.trim() || 'Khoa phê duyệt đặc cách theo đề xuất của Giáo vụ',
       });
-      alert(`Đã duyệt đặc cách (Force Approve) cho sinh viên ${forceProject.student_reg_no}! Sinh viên được phép chuyển sang làm đồ án.`);
+      notify.success(
+        `Đã duyệt đặc cách (Force Approve) cho sinh viên ${forceProject.student_reg_no}! Sinh viên được phép chuyển sang làm đồ án.`
+      );
       setForceProject(null);
       setForceReason('');
       fetchEligibilityProjects();
     } catch (err: any) {
-      alert('Lỗi đặc cách: ' + (err.response?.data?.detail || err.message));
+      notifyError('Lỗi đặc cách', err);
     }
   };
 
   // Handle Disqualify
   const handleDisqualify = async (projId: number, regNo: string) => {
-    const reason = prompt('Nhập lý do loại sinh viên này khỏi đợt đồ án:', 'Nợ quá số tín chỉ quy định (>= 10 tín chỉ)');
+    const reason = await promptDialog(
+      `Nhập lý do loại sinh viên ${regNo} khỏi đợt đồ án hiện tại:`,
+      {
+        title: 'Loại sinh viên khỏi đợt đồ án',
+        label: 'Lý do loại sinh viên',
+        defaultValue: 'Nợ quá số tín chỉ quy định (>= 10 tín chỉ)',
+        placeholder: 'Nhập lý do chi tiết...',
+        required: true,
+        minLength: 3,
+        danger: true,
+        confirmText: 'Loại khỏi đợt',
+      }
+    );
     if (reason === null) return;
     try {
       await apiClient.patch(`/admin/projects/${projId}/eligibility-decision/`, {
         decision: 'DISQUALIFY',
         reason: reason.trim(),
       });
-      alert(`Đã loại sinh viên ${regNo} khỏi đợt đồ án.`);
+      notify.info(`Đã loại sinh viên ${regNo} khỏi đợt đồ án.`);
       fetchEligibilityProjects();
     } catch (err: any) {
-      alert('Lỗi: ' + (err.response?.data?.detail || err.message));
+      notifyError('Lỗi loại sinh viên', err);
     }
   };
 
   // Handle Export Class Grades Excel
-  const handleExportClassExcel = () => {
-    if (!selectedBatchId) return;
+  const handleExportClassExcel = async () => {
+    if (!selectedBatchId || exportingExcel) return;
     let url = `/admin/academic-staff/export-class-grades-excel/?batch_id=${selectedBatchId}`;
     if (selectedClassId) {
       url += `&class_id=${selectedClassId}`;
     }
-    // Download via link
-    const link = document.createElement('a');
-    link.href = `${apiClient.defaults.baseURL || ''}${url}`;
-    link.target = '_blank';
-    link.download = `Bang_Diem_Do_An.xlsx`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      setExportingExcel(true);
+      const res = await apiClient.get(url, { responseType: 'blob' });
+      const blobUrl = window.URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `Bang_Diem_Do_An.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
+      notify.success('Đã xuất file Excel bảng điểm thành công!');
+    } catch (err: any) {
+      const msg = await getBlobErrorMessage(err);
+      notifyError('Lỗi xuất file Excel', msg);
+    } finally {
+      setExportingExcel(false);
+    }
   };
 
   // Handle Complete Batch
   const handleCompleteBatch = async () => {
     if (!selectedBatchId) return;
     const confirmMsg = 'Bạn có chắc chắn muốn hoàn tất đợt đồ án này? Sau khi hoàn tất, toàn bộ điểm và dữ liệu các lớp sẽ được khóa sổ chính thức.';
-    if (!window.confirm(confirmMsg)) return;
+    const ok = await confirmDialog(confirmMsg, {
+      title: 'Hoàn tất đợt đồ án',
+      confirmText: 'Xác nhận hoàn tất',
+      danger: true,
+    });
+    if (!ok) return;
 
     try {
       const res = await apiClient.post('/admin/academic-staff/complete-batch/', {
         batch_id: selectedBatchId,
       });
-      alert(res.data?.message || 'Đã hoàn tất đợt đồ án thành công!');
+      notify.success(res.data?.message || 'Đã hoàn tất đợt đồ án thành công!');
       fetchFinalGrades();
       fetchBatches();
     } catch (err: any) {
-      alert('Lỗi hoàn tất đợt: ' + (err.response?.data?.detail || err.message));
+      notifyError('Lỗi hoàn tất đợt', err);
     }
   };
 
@@ -305,7 +338,10 @@ export const AcademicStaffPage: React.FC = () => {
             <label style={{ fontSize: '0.85rem', fontWeight: 700, color: '#334155' }}>Đợt ĐATN:</label>
             <select
               value={selectedBatchId || ''}
-              onChange={(e) => setSelectedBatchId(Number(e.target.value))}
+              onChange={(e) => {
+                setSelectedBatchId(Number(e.target.value));
+                setSelectedClassId(null);
+              }}
               style={{ padding: '0.5rem 0.85rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, fontSize: '0.86rem' }}
             >
               {batches.map((b) => (
@@ -555,8 +591,8 @@ export const AcademicStaffPage: React.FC = () => {
                 </div>
 
                 <div className="utc-academic-actions">
-                  <button onClick={handleExportClassExcel} className="btn-success-utc">
-                    <span>📥</span> Xuất File Excel Theo Lớp (.xlsx)
+                  <button onClick={handleExportClassExcel} disabled={exportingExcel} className="btn-success-utc">
+                    <span>{exportingExcel ? '⏳' : '📥'}</span> {exportingExcel ? 'Đang xuất Excel...' : 'Xuất File Excel Theo Lớp (.xlsx)'}
                   </button>
                   <button onClick={() => setShowPrintModal(true)} className="btn-primary-utc">
                     <span>🖨️</span> In Danh Sách Điểm (Chuẩn A4)
@@ -575,7 +611,7 @@ export const AcademicStaffPage: React.FC = () => {
                 <select
                   value={selectedClassId || ''}
                   onChange={(e) => setSelectedClassId(e.target.value ? Number(e.target.value) : null)}
-                  style={{ padding: '0.5rem 0.85rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, fontSize: '0.86rem', minWidth: '260px' }}
+                  style={{ padding: '0.5rem 0.85rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, fontSize: '0.86rem', minWidth: 0, width: '100%', maxWidth: '320px' }}
                 >
                   <option value="">-- Tất cả các lớp học phần ({classesList.length} lớp) --</option>
                   {classesList.map((c) => (
@@ -687,6 +723,8 @@ export const AcademicStaffPage: React.FC = () => {
                           <td style={{ textAlign: 'center' }}>
                             {g.is_deferred ? (
                               <span className="badge-amber">Bảo Lưu</span>
+                            ) : g.final_score_10 === null || g.final_score_10 === undefined ? (
+                              <span className="badge-gray" style={{ background: '#f1f5f9', color: '#475569', padding: '0.25rem 0.6rem', borderRadius: '999px', fontSize: '0.78rem', fontWeight: 600 }}>Chưa chấm</span>
                             ) : g.is_passed ? (
                               <span className="badge-green">Đạt</span>
                             ) : (
@@ -841,6 +879,7 @@ export const AcademicStaffPage: React.FC = () => {
                   </div>
 
                   {/* Table */}
+                  <div className="utc-table-scroll">
                   <table className="m-stagger print-table">
                     <thead>
                       <tr>
@@ -879,6 +918,7 @@ export const AcademicStaffPage: React.FC = () => {
                       ))}
                     </tbody>
                   </table>
+                  </div>
 
                   {/* Stats */}
                   {gradeStats && (
@@ -901,7 +941,7 @@ export const AcademicStaffPage: React.FC = () => {
                     </div>
 
                     <div className="print-sign-box">
-                      TRƯỜNG BỘ MÔN
+                      TRƯỞNG BỘ MÔN
                       <div className="print-sign-space"></div>
                       (Ký và ghi rõ họ tên)
                     </div>

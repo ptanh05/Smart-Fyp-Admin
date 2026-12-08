@@ -1,0 +1,337 @@
+.utc-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 19000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.62);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  animation: utcDialogFade 0.16s ease-out;
+}
+
+.utc-dialog-card {
+  width: 100%;
+  max-width: 480px;
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.28), 0 8px 16px -4px rgba(15, 23, 42, 0.1);
+  overflow: hidden;
+  animation: utcDialogPop 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.utc-dialog-card:focus {
+  outline: none;
+}
+
+.utc-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.utc-dialog-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.utc-dialog-icon-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.utc-dialog-icon-badge.is-primary {
+  background: #e0f2fe;
+  color: #0284c7;
+}
+.utc-dialog-icon-badge.is-danger {
+  background: #fee2e2;
+  color: #dc2626;
+}
+.utc-dialog-icon-badge.is-warning {
+  background: #fef3c7;
+  color: #d97706;
+}
+.utc-dialog-icon-badge.is-success {
+  background: #dcfce7;
+  color: #16a34a;
+}
+.utc-dialog-icon-badge.is-info {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.utc-dialog-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.35;
+}
+
+.utc-dialog-close {
+  background: transparent;
+  border: none;
+  color: #64748b;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.utc-dialog-close:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.utc-dialog-body {
+  padding: 18px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.utc-dialog-message {
+  margin: 0;
+  font-size: 0.93rem;
+  line-height: 1.55;
+  color: #334155;
+  white-space: pre-line;
+}
+
+.utc-dialog-context-note {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 0.85rem;
+  color: #475569;
+  line-height: 1.45;
+  white-space: pre-line;
+}
+
+.utc-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.utc-dialog-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.utc-dialog-required {
+  color: #dc2626;
+  margin-left: 3px;
+}
+
+.utc-dialog-counter {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: #64748b;
+}
+
+.utc-dialog-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-family: inherit;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  resize: vertical;
+  min-height: 86px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.utc-dialog-textarea:focus {
+  outline: none;
+  border-color: #0284c7;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15);
+}
+
+.utc-dialog-textarea.has-error {
+  border-color: #dc2626;
+}
+
+.utc-dialog-textarea.has-error:focus {
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15);
+}
+
+.utc-dialog-field-error {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #dc2626;
+}
+
+.utc-dialog-hint {
+  font-size: 0.78rem;
+  color: #64748b;
+}
+
+.utc-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+}
+
+.utc-dialog-btn {
+  min-width: 96px;
+  padding: 9px 18px;
+  border-radius: 9px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.utc-dialog-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.utc-dialog-btn:focus-visible {
+  outline: 2px solid #0284c7;
+  outline-offset: 2px;
+}
+
+.utc-dialog-btn-cancel {
+  background: #ffffff;
+  color: #475569;
+  border-color: #cbd5e1;
+}
+
+.utc-dialog-btn-cancel:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #0f172a;
+  border-color: #94a3b8;
+}
+
+.utc-dialog-btn-primary {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.utc-dialog-btn-primary:hover:not(:disabled) {
+  background: #0369a1;
+}
+
+.utc-dialog-btn-danger {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.utc-dialog-btn-danger:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.utc-dialog-btn-warning {
+  background: #d97706;
+  color: #ffffff;
+}
+
+.utc-dialog-btn-warning:hover:not(:disabled) {
+  background: #b45309;
+}
+
+/* Dark theme */
+[data-theme='dark'] .utc-dialog-card {
+  background: #1e293b;
+  color: #f8fafc;
+  border-color: #334155;
+}
+[data-theme='dark'] .utc-dialog-header,
+[data-theme='dark'] .utc-dialog-actions {
+  background: #0f172a;
+  border-color: #334155;
+}
+[data-theme='dark'] .utc-dialog-title {
+  color: #f8fafc;
+}
+[data-theme='dark'] .utc-dialog-message {
+  color: #cbd5e1;
+}
+[data-theme='dark'] .utc-dialog-context-note {
+  background: #0f172a;
+  border-color: #334155;
+  color: #cbd5e1;
+}
+[data-theme='dark'] .utc-dialog-label {
+  color: #e2e8f0;
+}
+[data-theme='dark'] .utc-dialog-textarea {
+  background: #0f172a;
+  border-color: #475569;
+  color: #f8fafc;
+}
+[data-theme='dark'] .utc-dialog-btn-cancel {
+  background: #1e293b;
+  color: #e2e8f0;
+  border-color: #475569;
+}
+[data-theme='dark'] .utc-dialog-btn-cancel:hover:not(:disabled) {
+  background: #334155;
+}
+
+@keyframes utcDialogFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes utcDialogPop {
+  from { opacity: 0; transform: scale(0.96) translateY(6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@media (max-width: 480px) {
+  .utc-dialog-actions {
+    flex-direction: column-reverse;
+  }
+
+  .utc-dialog-btn {
+    width: 100%;
+  }
+}

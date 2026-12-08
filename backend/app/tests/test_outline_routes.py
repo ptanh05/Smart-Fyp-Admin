@@ -88,6 +88,7 @@ class OutlineRoutesAndForceDeleteTests(APITestCase):
             supervisor=self.supervisor,
             topic_title_vi="Hệ thống thử nghiệm quy trình GĐ1-GĐ6",
             status="OUTLINE_PENDING",
+            topic_review_status="GV_CONFIRMED",
         )
 
     def test_outline_groups_and_reviews_endpoints(self):

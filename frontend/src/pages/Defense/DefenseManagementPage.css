@@ -419,53 +419,11 @@
   border-radius: 12px;
 }
 
-.utc-custom-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 0.86rem;
-  color: #1e293b;
-}
-
-.utc-custom-table thead th {
-  background: #f8fafc;
-  color: #475569;
-  font-size: 0.76rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  text-align: left;
-  padding: 0.8rem 0.9rem;
-  border-top: 1px solid #e2e8f0;
-  border-bottom: 1.5px solid #e2e8f0;
-  white-space: nowrap;
-}
-
-.utc-custom-table thead th:first-child {
-  border-left: 1px solid #e2e8f0;
-  border-top-left-radius: 10px;
-}
-
-.utc-custom-table thead th:last-child {
-  border-right: 1px solid #e2e8f0;
-  border-top-right-radius: 10px;
-}
-
-.utc-custom-table tbody td {
-  padding: 0.8rem 0.9rem;
-  border-bottom: 1px solid #f1f5f9;
-  vertical-align: middle;
-}
-
-.utc-custom-table tbody tr:hover {
-  background: #f8fafc;
-}
-
-.utc-custom-table tbody tr.utc-row-deferred {
+.utc-defense-portal .utc-custom-table tbody tr.utc-row-deferred {
   background-color: #fffbeb;
 }
 
-.utc-custom-table tbody tr.utc-row-deferred:hover {
+.utc-defense-portal .utc-custom-table tbody tr.utc-row-deferred:hover {
   background-color: #fef3c7;
 }
 
@@ -665,20 +623,8 @@
 }
 
 /* =========================================================================
-   FORM GROUP & ALERT BOX (MODAL)
+   ALERT BOX (MODAL)
    ========================================================================= */
-
-.utc-form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-
-.utc-form-group label {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: #334155;
-}
 
 .utc-alert-box {
   background: #f8fafc;
@@ -756,22 +702,8 @@
   color: #f8fafc;
 }
 
-[data-theme='dark'] .utc-custom-table {
-  color: #e2e8f0;
-}
-
-[data-theme='dark'] .utc-custom-table thead th {
-  background: #0f172a;
-  color: #94a3b8;
-  border-color: #334155;
-}
-
-[data-theme='dark'] .utc-custom-table tbody td {
-  border-bottom-color: #334155;
-}
-
-[data-theme='dark'] .utc-custom-table tbody tr:hover {
-  background: rgba(15, 23, 42, 0.5);
+[data-theme='dark'] .utc-defense-portal .utc-custom-table tbody tr.utc-row-deferred {
+  background-color: rgba(245, 158, 11, 0.08);
 }
 
 [data-theme='dark'] .utc-loading-text,
@@ -779,4 +711,30 @@
   background: #0f172a;
   border-color: #334155;
   color: #94a3b8;
+}
+
+@media (max-width: 1024px) {
+  .utc-defense-header-bar {
+    padding: 1.1rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .utc-defense-header-bar {
+    padding: 1rem;
+  }
+
+  .utc-defense-filter-item {
+    width: 100%;
+  }
+
+  .utc-defense-portal .utc-form-select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .utc-defense-portal .utc-subnav-btn {
+    padding: 0.5rem 0.85rem;
+    font-size: 0.84rem;
+  }
 }

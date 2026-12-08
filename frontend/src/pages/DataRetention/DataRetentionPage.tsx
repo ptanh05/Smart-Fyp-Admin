@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { featuresApi } from '../../api/features';
 import type { DataRetentionPreview, DataRetentionApplyResult } from '../../types';
+import { notify, notifyError, confirmDialog } from '../../utils/notify';
 import './DataRetentionPage.css';
 
 const CONFIRM_TOKEN = 'XAC_NHAN_XOA';
@@ -49,11 +50,13 @@ export const DataRetentionPage: React.FC = () => {
   const [confirmText, setConfirmText] = useState('');
   const [showApplyPanel, setShowApplyPanel] = useState(false);
 
-  const fetchPreview = useCallback(async (targetYears: number) => {
+  const fetchPreview = useCallback(async (targetYears: number, clearFeedback = true) => {
     setLoading(true);
     setError(null);
-    setSuccess(null);
-    setApplyResult(null);
+    if (clearFeedback) {
+      setSuccess(null);
+      setApplyResult(null);
+    }
     try {
       const data = await featuresApi.getRetentionPreview(targetYears);
       setPreview(data);
@@ -85,11 +88,16 @@ export const DataRetentionPage: React.FC = () => {
       setError(`Vui lòng nhập chính xác "${CONFIRM_TOKEN}" để xác nhận.`);
       return;
     }
-    if (
-      !window.confirm(
-        'XÁC NHẬN: Thao tác này sẽ xóa vĩnh viễn dữ liệu và không thể khôi phục. Bạn có chắc chắn muốn tiếp tục?'
-      )
-    ) {
+    const ok = await confirmDialog(
+      'XÁC NHẬN: Thao tác này sẽ xóa vĩnh viễn dữ liệu và không thể khôi phục. Bạn có chắc chắn muốn tiếp tục?',
+      {
+        title: 'Áp dụng chính sách lưu giữ dữ liệu',
+        confirmText: 'Xóa vĩnh viễn',
+        danger: true,
+        contextNote: `Áp dụng cho dữ liệu quá ${years} năm.`,
+      }
+    );
+    if (!ok) {
       return;
     }
     setApplyLoading(true);
@@ -99,17 +107,21 @@ export const DataRetentionPage: React.FC = () => {
       const result = await featuresApi.applyRetention(years);
       setApplyResult(result);
       if (result.applied) {
-        setSuccess(
-          `Đã áp dụng chính sách lưu giữ dữ liệu thành công. Mốc thời gian: ${result.cutoff}`
-        );
+        const msg = `Đã áp dụng chính sách lưu giữ dữ liệu thành công. Mốc thời gian: ${result.cutoff}`;
+        setSuccess(msg);
+        notify.success(msg);
         setShowApplyPanel(false);
         setConfirmText('');
-        fetchPreview(years);
+        fetchPreview(years, false);
       } else {
-        setSuccess(result.detail || 'Không có dữ liệu nào cần xóa.');
+        const msg = result.detail || 'Không có dữ liệu nào cần xóa.';
+        setSuccess(msg);
+        notify.info(msg);
       }
     } catch (e: any) {
-      setError(e?.response?.data?.detail || 'Lỗi áp dụng chính sách lưu giữ dữ liệu.');
+      const msg = e?.response?.data?.detail || 'Lỗi áp dụng chính sách lưu giữ dữ liệu.';
+      setError(msg);
+      notifyError('Lỗi áp dụng chính sách lưu giữ', e);
     } finally {
       setApplyLoading(false);
     }

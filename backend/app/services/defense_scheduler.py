@@ -31,7 +31,8 @@ class DefenseSchedulerEngine:
             return start_date.date()
         if isinstance(start_date, str) and start_date.strip():
             return datetime.date.fromisoformat(start_date.strip())
-        return batch.start_date or (datetime.date.today() + datetime.timedelta(days=1))
+        from app.services.batch_progress import vietnam_local_date
+        return batch.start_date or (vietnam_local_date() + datetime.timedelta(days=1))
 
     @classmethod
     def schedule_defense_for_batch(
@@ -91,6 +92,27 @@ class DefenseSchedulerEngine:
         booked_members = collections.defaultdict(set)  # (date, shift) -> set of member keys
         used_rooms = collections.defaultdict(set)      # (date, shift) -> set of room strings
 
+        # Seed lịch & phòng đã được sử dụng bởi các Hội đồng đã chốt (tránh trùng lịch khi xếp lại HĐ mở)
+        finalized_councils = DefenseCouncil.objects.filter(batch=batch, is_finalized=True).prefetch_related("members")
+        for fc in finalized_councils:
+            fc_keys = set()
+            for m in fc.members.all():
+                if m.user_id:
+                    fc_keys.add(f"u:{m.user_id}")
+                if m.supervisor_id:
+                    fc_keys.add(f"s:{m.supervisor_id}")
+            if fc.session_date and fc.session_time:
+                skey = (fc.session_date, fc.session_time)
+                booked_members[skey].update(fc_keys)
+                if fc.defense_room:
+                    used_rooms[skey].add(fc.defense_room.strip())
+            for fslot in DefenseScheduleSlot.objects.filter(council=fc):
+                if fslot.slot_date:
+                    fshift = "AFTERNOON" if (fslot.start_time and fslot.start_time.hour >= 12) else "MORNING"
+                    booked_members[(fslot.slot_date, fshift)].update(fc_keys)
+                    if fslot.room:
+                        used_rooms[(fslot.slot_date, fshift)].add(fslot.room.strip())
+
         scheduled_slots = []
         council_schedules = []
         total_projects = 0
@@ -106,6 +128,7 @@ class DefenseSchedulerEngine:
             ineligible_ids = list(
                 GraduationProject.objects.filter(batch=batch)
                 .exclude(council__is_finalized=True)
+                .exclude(status__in=["DEFENDING", "DEFENDED", "PASSED", "FAILED"])
                 .filter(
                     ~eligible_q
                     | Q(final_academic_eligibility="INELIGIBLE")
@@ -131,11 +154,11 @@ class DefenseSchedulerEngine:
             for council in ordered_councils:
                 # Chỉ xếp lịch cho các đề tài ĐỦ ĐIỀU KIỆN BẢO VỆ trong hội đồng này (TUYỆT ĐỐI không fallback sang SV GĐ2/GĐ3)
                 projects = list(
-                    GraduationProject.objects.filter(council=council)
+                    GraduationProject.objects.filter(council=council, student__isnull=False)
                     .filter(eligible_q)
                     .exclude(final_academic_eligibility="INELIGIBLE")
                     .exclude(deferral_status="APPROVED")
-                    .exclude(status__in=["DEFERRED", "DISQUALIFIED"])
+                    .exclude(status__in=["DEFERRED", "DISQUALIFIED", "DEFENDING", "DEFENDED", "PASSED", "FAILED"])
                     .select_related("student__user")
                     .order_by("student__registration_no")
                 )
@@ -195,7 +218,7 @@ class DefenseSchedulerEngine:
                     if not proj.is_eligible_for_defense:
                         proj.is_eligible_for_defense = True
                         proj_updates.append("is_eligible_for_defense")
-                    if proj.status not in ("DEFENSE_READY", "DEFENDING", "DEFENDED", "PASSED", "FAILED"):
+                    if proj.status not in ("DEFENSE_READY", "WAITING", "DEFENDING", "DEFENDED", "PASSED", "FAILED"):
                         proj.status = "DEFENSE_READY"
                         proj_updates.append("status")
                     if proj_updates:

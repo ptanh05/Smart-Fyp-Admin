@@ -1,0 +1,46 @@
+/* Appeals Page Styling (light + dark mode aware) */
+.utc-appeals-portal {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.utc-appeals-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(4px);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.utc-appeals-modal-card {
+  background: var(--utc-surface, #ffffff);
+  color: var(--utc-text, #0f172a);
+  border: 1px solid var(--utc-border, #e2e8f0);
+  border-radius: 14px;
+  padding: 1.5rem;
+  max-width: 520px;
+  width: 100%;
+  max-height: 90dvh;
+  overflow-y: auto;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+}
+
+[data-theme='dark'] .utc-appeals-portal h2 {
+  color: #f8fafc !important;
+}
+
+[data-theme='dark'] .utc-appeals-portal table th {
+  background: #0f172a !important;
+  color: #cbd5e1 !important;
+  border-color: #334155 !important;
+}
+
+[data-theme='dark'] .utc-appeals-portal table td {
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}

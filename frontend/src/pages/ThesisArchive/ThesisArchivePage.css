@@ -1,0 +1,70 @@
+/* Thesis Archive Page Styling (light + dark mode aware) */
+.utc-archive-portal {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.utc-archive-pagination-btn {
+  padding: 6px 14px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.utc-archive-pagination-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.utc-archive-pagination-btn:disabled {
+  background: #f8fafc;
+  color: #94a3b8;
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.utc-embargo-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(4px);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.utc-embargo-modal-card {
+  background: var(--utc-surface, #ffffff);
+  color: var(--utc-text, #0f172a);
+  border: 1px solid var(--utc-border, #e2e8f0);
+  border-radius: 14px;
+  padding: 1.5rem;
+  max-width: 500px;
+  width: 100%;
+  max-height: 90dvh;
+  overflow-y: auto;
+  box-shadow: 0 20px 60px rgba(15, 23, 42, 0.25);
+}
+
+[data-theme='dark'] .utc-archive-portal h2,
+[data-theme='dark'] .utc-embargo-modal-card h3 {
+  color: #f8fafc !important;
+}
+
+[data-theme='dark'] .utc-archive-pagination-btn {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+[data-theme='dark'] .utc-archive-pagination-btn:disabled {
+  background: #0f172a;
+  color: #64748b;
+}

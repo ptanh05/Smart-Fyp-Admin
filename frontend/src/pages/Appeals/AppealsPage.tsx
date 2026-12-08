@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
+import { notify } from '../../utils/notify';
+import './AppealsPage.css';
 
 interface Appeal {
   id: number;
@@ -79,14 +81,19 @@ export const AppealsPage: React.FC = () => {
 
   const handleDecide = async () => {
     if (!targetAppeal) return;
+    if (decision === 'REJECTED' && !decisionNote.trim()) {
+      setDecideError('Vui lòng nhập lý do từ chối đơn phúc khảo.');
+      return;
+    }
     setDeciding(true);
     setDecideError(null);
     try {
-      await apiClient.post(`/admin/appeals/${targetAppeal.id}/decide/`, {
+      const res = await apiClient.post(`/admin/appeals/${targetAppeal.id}/decide/`, {
         decision,
-        note: decisionNote,
+        note: decisionNote.trim(),
       });
       setShowDecideModal(false);
+      notify.success(res.data?.message || (decision === 'APPROVED' ? 'Đã phê duyệt đơn phúc khảo.' : 'Đã từ chối đơn phúc khảo.'));
       fetchAppeals();
     } catch (err: any) {
       setDecideError(err.response?.data?.detail || err.message);
@@ -124,7 +131,7 @@ export const AppealsPage: React.FC = () => {
 
   return (
     <AdminLayout>
-      <div style={{ padding: '24px 32px' }}>
+      <div className="utc-admin-portal utc-appeals-portal">
         <div style={{ marginBottom: 24 }}>
           <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: '#1e293b' }}>
             📋 Phúc khảo / Bảo vệ lại
@@ -246,14 +253,8 @@ export const AppealsPage: React.FC = () => {
 
         {/* Decide Modal */}
         {showDecideModal && targetAppeal && (
-          <div style={{
-            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)',
-            zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
-            <div style={{
-              background: '#fff', borderRadius: 12, padding: 28,
-              maxWidth: 500, width: '90%', boxShadow: '0 8px 32px rgba(0,0,0,0.18)',
-            }}>
+          <div className="utc-appeals-modal-backdrop">
+            <div className="utc-appeals-modal-card">
               <h3 style={{ margin: '0 0 12px', color: decision === 'APPROVED' ? '#155724' : '#721c24' }}>
                 {decision === 'APPROVED' ? '✅ Chấp thuận đơn' : '❌ Từ chối đơn'} #{targetAppeal.id}
               </h3>
@@ -267,7 +268,7 @@ export const AppealsPage: React.FC = () => {
               {decision === 'APPROVED' && targetAppeal.appeal_type === 'RE_DEFENSE' && (
                 <div style={{ background: '#f8d7da', border: '1px solid #f5c6cb', borderRadius: 6, padding: 12, marginBottom: 12 }}>
                   <strong>⚠️ Cảnh báo quan trọng:</strong>
-                  <p style={{ margin: '4px 0 0', fontSize: 13 }}>
+                  <div style={{ margin: '4px 0 0', fontSize: 13 }}>
                     Việc chấp thuận <strong>Bảo vệ lại</strong> sẽ:
                     <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
                       <li>Xóa toàn bộ điểm chấm Hội đồng (CouncilLiveScore) của đề tài</li>
@@ -275,7 +276,7 @@ export const AppealsPage: React.FC = () => {
                       <li>Reset điểm tổng kết và trạng thái về <strong>DEFENSE_READY</strong></li>
                     </ul>
                     Hành động này <strong>không thể hoàn tác</strong>.
-                  </p>
+                  </div>
                 </div>
               )}
 

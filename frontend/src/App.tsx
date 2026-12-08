@@ -3,6 +3,8 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { AdminAuthProvider, useAdminAuth } from './auth/AdminAuthContext';
 import { ProtectedAdminRoute } from './auth/ProtectedAdminRoute';
 import { AdminLayout } from './components/layout/AdminLayout';
+import { ToastHost } from './components/common/ToastHost';
+import { DialogHost } from './components/common/DialogHost';
 
 // Route Code Splitting: Lazy-load admin pages for fast initial load & reduced bundle size
 const AdminLoginPage = lazy(() => import('./pages/Login/AdminLoginPage').then(m => ({ default: m.AdminLoginPage })));
@@ -80,6 +82,8 @@ export const App: React.FC = () => {
   return (
     <Router>
       <AdminAuthProvider>
+        <ToastHost />
+        <DialogHost />
         <Suspense fallback={<AdminLoadingFallback />}>
           <Routes>
             <Route path="/login" element={<AdminLoginPage />} />

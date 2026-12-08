@@ -11,6 +11,7 @@ from django.db import transaction
 from django.db.models import Q, Count, Avg, Prefetch
 from django.utils import timezone
 from rest_framework.views import APIView
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
@@ -25,7 +26,7 @@ from .feature_serializers import (
     RubricSerializer, RubricWriteSerializer, RubricCriterionSerializer,
     ThesisArchiveRecordSerializer, AuditLogFeatureSerializer,
 )
-from .permissions import IsAdminUserRole
+from .permissions import IsAdminUserRole, IsSuperAdminOnly
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,7 @@ class FacultyAnalyticsAPIView(APIView):
 
     Returns KPIs, pass rate, score distribution, supervisor load.
     """
-    permission_classes = [IsAdminUserRole]
+    permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def get(self, request):
         batch_id = request.query_params.get("batch_id")
@@ -142,7 +143,8 @@ class FacultyAnalyticsAPIView(APIView):
         # Task overdue stats
         tasks = SupervisionTask.objects.filter(project__in=projects)
         task_total = tasks.count()
-        today = timezone.localdate()
+        from .services.batch_progress import vietnam_local_date
+        today = vietnam_local_date()
         overdue = tasks.filter(due_date__lt=today, is_completed=False).count()
         late = tasks.filter(is_late=True).count()
 
@@ -189,7 +191,7 @@ class ScoreDiscrepancyListAPIView(APIView):
 
     Returns projects where grader scores deviate beyond threshold.
     """
-    permission_classes = [IsAdminUserRole]
+    permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def get(self, request):
         batch_id = request.query_params.get("batch_id")
@@ -281,15 +283,19 @@ class RubricListCreateAPIView(APIView):
     GET  /admin/rubrics/?batch_id=&role=&active=
     POST /admin/rubrics/
     """
-    permission_classes = [IsAdminUserRole]
+    permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def get(self, request):
         qs = Rubric.objects.prefetch_related("criteria")
         batch_id = request.query_params.get("batch_id")
-        role = request.query_params.get("role")
+        role = request.query_params.get("role") or request.query_params.get("evaluator_role")
         active = request.query_params.get("active")
         if batch_id:
-            qs = qs.filter(Q(batch_id=batch_id) | Q(batch__isnull=True))
+            try:
+                batch_id_int = int(batch_id)
+            except (TypeError, ValueError):
+                return Response({"detail": "batch_id không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+            qs = qs.filter(Q(batch_id=batch_id_int) | Q(batch__isnull=True))
         if role:
             qs = qs.filter(evaluator_role=role)
         if active is not None:
@@ -316,7 +322,7 @@ class RubricDetailAPIView(APIView):
     PATCH  /admin/rubrics/<pk>/
     DELETE /admin/rubrics/<pk>/   — deactivates if has scores, hard-deletes otherwise
     """
-    permission_classes = [IsAdminUserRole]
+    permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def _get_rubric(self, pk):
         try:
@@ -378,7 +384,7 @@ class RubricDetailAPIView(APIView):
 
 class RubricActivateAPIView(APIView):
     """POST /admin/rubrics/<pk>/activate/"""
-    permission_classes = [IsAdminUserRole]
+    permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def post(self, request, pk):
         try:
@@ -397,7 +403,7 @@ class RubricActivateAPIView(APIView):
 
 class RubricCriterionListCreateAPIView(APIView):
     """GET/POST /admin/rubrics/<rubric_pk>/criteria/"""
-    permission_classes = [IsAdminUserRole]
+    permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def _get_rubric(self, pk):
         try:
@@ -431,7 +437,7 @@ class RubricCriterionListCreateAPIView(APIView):
 
 class RubricCriterionDetailAPIView(APIView):
     """PATCH/DELETE /admin/rubrics/<rubric_pk>/criteria/<pk>/"""
-    permission_classes = [IsAdminUserRole]
+    permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def _get_criterion(self, rubric_pk, pk):
         try:
@@ -443,6 +449,11 @@ class RubricCriterionDetailAPIView(APIView):
         criterion = self._get_criterion(rubric_pk, pk)
         if not criterion:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        if RubricScore.objects.filter(rubric_id=rubric_pk).exists():
+            return Response(
+                {"detail": "Rubric đang có điểm đã nộp, không thể chỉnh sửa tiêu chí."},
+                status=status.HTTP_409_CONFLICT,
+            )
         old_name = criterion.name
         serializer = RubricCriterionSerializer(criterion, data=request.data, partial=True)
         if not serializer.is_valid():
@@ -458,6 +469,11 @@ class RubricCriterionDetailAPIView(APIView):
         criterion = self._get_criterion(rubric_pk, pk)
         if not criterion:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        if RubricScore.objects.filter(rubric_id=rubric_pk).exists():
+            return Response(
+                {"detail": "Rubric đang có điểm đã nộp, không thể xóa tiêu chí."},
+                status=status.HTTP_409_CONFLICT,
+            )
         name = criterion.name
         criterion.delete()
         _write_audit(request, "admin_criterion_delete", f"Admin xóa tiêu chí '{name}'.")
@@ -472,7 +488,7 @@ class ThesisArchiveListAPIView(APIView):
     """
     GET /admin/archive/?batch_id=&visibility=&embargo_active=&keyword=&page=
     """
-    permission_classes = [IsAdminUserRole]
+    permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def get(self, request):
         qs = ThesisArchiveRecord.objects.select_related("project__student__user", "project__batch")
@@ -482,20 +498,23 @@ class ThesisArchiveListAPIView(APIView):
         keyword = request.query_params.get("keyword")
 
         if batch_id:
-            qs = qs.filter(project__batch_id=batch_id)
+            try:
+                batch_id_int = int(batch_id)
+            except (TypeError, ValueError):
+                return Response({"detail": "batch_id không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+            qs = qs.filter(project__batch_id=batch_id_int)
         if visibility:
             qs = qs.filter(visibility=visibility.upper())
         if embargo_active is not None:
-            today = timezone.localdate()
+            from .services.batch_progress import vietnam_local_date
+            today = vietnam_local_date()
             if embargo_active.lower() == "true":
                 qs = qs.filter(
                     visibility="EMBARGOED"
                 ).filter(Q(embargo_until__isnull=True) | Q(embargo_until__gt=today))
             else:
                 qs = qs.exclude(
-                    visibility="EMBARGOED",
-                    embargo_until__isnull=False,
-                    embargo_until__gt=today,
+                    Q(visibility="EMBARGOED") & (Q(embargo_until__isnull=True) | Q(embargo_until__gt=today))
                 )
         if keyword:
             qs = qs.filter(
@@ -527,7 +546,7 @@ class ThesisArchiveEmbargoAPIView(APIView):
     POST /admin/archive/<pk>/embargo/        — set or update embargo
     DELETE /admin/archive/<pk>/embargo/      — lift embargo (set to PUBLIC)
     """
-    permission_classes = [IsAdminUserRole]
+    permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def _get_record(self, pk):
         try:
@@ -542,7 +561,12 @@ class ThesisArchiveEmbargoAPIView(APIView):
 
         reason = str(request.data.get("embargo_reason") or "").strip()
         embargo_until_str = request.data.get("embargo_until")
-        max_years = int(request.data.get("max_years", 3))
+        try:
+            max_years = int(request.data.get("max_years", 3))
+        except (TypeError, ValueError):
+            return Response({"detail": "max_years phải là số nguyên từ 1 đến 10."}, status=status.HTTP_400_BAD_REQUEST)
+        if max_years < 1 or max_years > 10:
+            return Response({"detail": "max_years phải nằm trong khoảng 1 đến 10 năm."}, status=status.HTTP_400_BAD_REQUEST)
 
         if not reason:
             return Response({"detail": "embargo_reason là bắt buộc."}, status=status.HTTP_400_BAD_REQUEST)
@@ -553,7 +577,14 @@ class ThesisArchiveEmbargoAPIView(APIView):
                 embargo_until = date.fromisoformat(str(embargo_until_str))
             except ValueError:
                 return Response({"detail": "embargo_until phải dạng YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
-            max_date = timezone.localdate() + timedelta(days=365 * max_years)
+            from .services.batch_progress import vietnam_local_date
+            today = vietnam_local_date()
+            if embargo_until <= today:
+                return Response(
+                    {"detail": "Ngày kết thúc embargo phải lớn hơn ngày hiện tại."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            max_date = today + timedelta(days=365 * max_years)
             if embargo_until > max_date:
                 return Response(
                     {"detail": f"Thời hạn embargo tối đa {max_years} năm."},
@@ -619,7 +650,7 @@ class DataRetentionPreviewAPIView(APIView):
     GET  /admin/data-retention/preview/?years=5
     Returns dry-run summary of what would be deleted.
     """
-    permission_classes = [IsAdminUserRole]
+    permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def get(self, request):
         from django.conf import settings as django_settings
@@ -634,7 +665,8 @@ class DataRetentionPreviewAPIView(APIView):
         if guard:
             return guard
 
-        today = timezone.localdate()
+        from .services.batch_progress import vietnam_local_date
+        today = vietnam_local_date()
         cutoff = today - timedelta(days=365 * years)
 
         from .models import (
@@ -684,7 +716,7 @@ class DataRetentionApplyAPIView(APIView):
     Body: { "years": 5, "confirm": "CONFIRM_DELETE" }
     Requires explicit confirm token to prevent accidental execution.
     """
-    permission_classes = [IsAdminUserRole]
+    permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     CONFIRM_TOKEN = "CONFIRM_DELETE"
 
@@ -707,7 +739,8 @@ class DataRetentionApplyAPIView(APIView):
         if guard:
             return guard
 
-        today = timezone.localdate()
+        from .services.batch_progress import vietnam_local_date
+        today = vietnam_local_date()
         cutoff = today - timedelta(days=365 * years)
 
         from .models import (
@@ -733,14 +766,16 @@ class DataRetentionApplyAPIView(APIView):
             .values_list("final_version_id", flat=True)
         )
 
+        files_to_delete = []
+
         def _clear_file_field(qs, field):
             for obj in qs:
                 f = getattr(obj, field, None)
                 if f:
-                    try:
-                        f.delete(save=False)
-                    except Exception:
-                        pass
+                    name = getattr(f, "name", None)
+                    storage = getattr(f, "storage", None)
+                    if name:
+                        files_to_delete.append((storage, name))
                 setattr(obj, field, None)
                 obj.save(update_fields=[field])
 
@@ -768,14 +803,10 @@ class DataRetentionApplyAPIView(APIView):
                 project__in=projects
             ).exclude(id__in=[v for v in kept_versions if v])
             counts["submission_versions"] = sv_qs.count()
+            from django.core.files.storage import default_storage
             for v in sv_qs:
-                try:
-                    if v.file:
-                        from django.core.files.storage import default_storage
-                        if default_storage.exists(v.file):
-                            default_storage.delete(v.file)
-                except Exception:
-                    pass
+                if v.file:
+                    files_to_delete.append((default_storage, v.file))
             sv_qs.delete()
 
             ii_qs = InternshipInfo.objects.filter(batch__in=batches)
@@ -785,6 +816,19 @@ class DataRetentionApplyAPIView(APIView):
             sp_qs = StudentPreference.objects.filter(batch__in=batches)
             counts["student_preferences"] = sp_qs.count()
             sp_qs.delete()
+
+            def _purge_files():
+                from django.core.files.storage import default_storage as ds
+                for stg, fname in files_to_delete:
+                    try:
+                        backend = stg or ds
+                        if fname and backend.exists(fname):
+                            backend.delete(fname)
+                    except Exception:
+                        pass
+
+            if files_to_delete:
+                transaction.on_commit(_purge_files)
 
         _write_audit(
             request,
@@ -810,7 +854,7 @@ class FeatureAuditLogListAPIView(APIView):
     GET /admin/audit-logs/features/?page=&action_type=
     Returns audit log entries scoped to feature admin actions.
     """
-    permission_classes = [IsAdminUserRole]
+    permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def get(self, request):
         from .models import AuditLog

@@ -1,28 +1,4 @@
-/* Admin Portal Dashboard Modern CSS */
-:root {
-  --utc-primary: #0284c7;
-  --utc-primary-dark: #0369a1;
-  --utc-primary-light: #e0f2fe;
-  --utc-navy: #0f172a;
-  --utc-slate: #1e293b;
-  --utc-muted: #64748b;
-  --utc-border: #e2e8f0;
-  --utc-card-bg: #ffffff;
-  --utc-success: #16a34a;
-  --utc-success-bg: #dcfce7;
-  --utc-warning: #d97706;
-  --utc-warning-bg: #fef3c7;
-  --utc-danger: #dc2626;
-  --utc-danger-bg: #fee2e2;
-}
-
-.utc-admin-portal {
-  display: flex;
-  flex-direction: column;
-  gap: 1.75rem;
-  max-width: 1400px;
-  margin: 0 auto;
-}
+/* Admin Portal Dashboard Modern CSS (:root tokens moved to styles/shared.css) */
 
 /* Header Banner */
 .utc-dashboard-header {

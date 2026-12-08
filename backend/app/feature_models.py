@@ -118,6 +118,7 @@ class RubricCriterion(models.Model):
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, default="")
     max_score = models.FloatField(default=10.0)
+    weight = models.FloatField(null=True, blank=True)
     order = models.PositiveIntegerField(default=0)
 
     class Meta:

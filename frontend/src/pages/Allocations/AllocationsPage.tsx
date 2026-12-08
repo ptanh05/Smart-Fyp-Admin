@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
 import { formatFullName } from '../../utils/nameHelper';
+import { notify, notifyError, confirmDialog } from '../../utils/notify';
 import './AllocationsPage.css';
 
 interface SupervisorQuota {
@@ -49,15 +50,6 @@ export const AllocationsPage: React.FC = () => {
   const [matchResult, setMatchResult] = useState<any>(null);
   const [sendingEmails, setSendingEmails] = useState(false);
 
-  // Toast Notification State
-  const [toast, setToast] = useState<{ show: boolean; type: 'success' | 'error' | 'info'; message: string } | null>(null);
-  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
-    setToast({ show: true, type, message });
-    setTimeout(() => {
-      setToast(null);
-    }, 4000);
-  };
-
   // Manual Override Modal
   const [showOverrideModal, setShowOverrideModal] = useState(false);
   const [overrideStudent, setOverrideStudent] = useState<ProjectAdmin | null>(null);
@@ -81,10 +73,13 @@ export const AllocationsPage: React.FC = () => {
              list[0];
           setSelectedBatchId(preferredBatch.id);
         }
+      } else if (list.length === 0) {
+        setLoading(false);
       }
     } catch (err) {
       console.error(err);
       setBatches([]);
+      setLoading(false);
     }
   };
 
@@ -142,7 +137,11 @@ export const AllocationsPage: React.FC = () => {
       ? 'Chạy tối ưu phân công tự động (MCMF Matching)?\nLưu ý: Hệ Kỹ sư sẽ kích hoạt ràng buộc cứng: chỉ phân công GVHD có học vị Tiến sĩ (TS) trở lên.'
       : 'Bạn có chắc chắn muốn chạy thuật toán phân GVHD tự động (MCMF Matching tối ưu NV1-NV3)?';
 
-    if (!confirm(confirmMsg)) return;
+    const ok = await confirmDialog(confirmMsg, {
+      title: 'Phân công tự động (MCMF Matching)',
+      confirmText: 'Chạy phân công',
+    });
+    if (!ok) return;
 
     try {
       setMatching(true);
@@ -154,24 +153,16 @@ export const AllocationsPage: React.FC = () => {
       await fetchBatches();
       await fetchData();
       if (res.data?.unassigned_count === 0) {
-        showToast(
-          `✓ Chạy giải thuật MCMF thành công: Đã ghép đủ 100% (${res.data.matched_count} sinh viên)! Sẵn sàng Chốt & Công bố.`,
-          'success'
+        notify.success(
+          `Chạy giải thuật MCMF thành công: Đã ghép đủ 100% (${res.data.matched_count} sinh viên)! Sẵn sàng Chốt & Công bố.`
         );
       } else {
-        showToast(
-          `✓ Chạy MCMF: Đã ghép ${res.data?.matched_count || 0} SV. Còn ${res.data?.unassigned_count || 0} SV cần phân công thủ công.`,
-          'info'
+        notify.info(
+          `Chạy MCMF: Đã ghép ${res.data?.matched_count || 0} SV. Còn ${res.data?.unassigned_count || 0} SV cần phân công thủ công.`
         );
       }
     } catch (err: any) {
-      const errMsg =
-        err.response?.data?.error ||
-        err.response?.data?.detail ||
-        err.response?.data?.message ||
-        err.message ||
-        'Lỗi không xác định khi chạy giải thuật phân công';
-      showToast(`❌ Lỗi chạy MCMF: ${errMsg}`, 'error');
+      notifyError('Lỗi chạy MCMF', err);
     } finally {
       setMatching(false);
     }
@@ -181,23 +172,28 @@ export const AllocationsPage: React.FC = () => {
     if (!selectedBatchId || isAllocationLocked || isAllocationPublished) return;
 
     if (unassignedCount > 0) {
-      showToast(
-        `⚠️ Vẫn còn ${unassignedCount} sinh viên chưa được phân công GVHD. Vui lòng hoàn tất phân công trước khi chốt!`,
-        'error'
+      notify.error(
+        `Vẫn còn ${unassignedCount} sinh viên chưa được phân công GVHD. Vui lòng hoàn tất phân công trước khi chốt!`
       );
       return;
     }
 
-    if (!confirm('Khoa xác nhận CHỐT phân công đợt đồ án này? Sau khi chốt, đề xuất sẽ được khóa để chuẩn bị công bố.')) return;
+    const ok = await confirmDialog(
+      'Khoa xác nhận CHỐT phân công đợt đồ án này? Sau khi chốt, đề xuất sẽ được khóa để chuẩn bị công bố.',
+      {
+        title: 'Chốt phân công GVHD',
+        confirmText: 'Xác nhận chốt',
+      }
+    );
+    if (!ok) return;
 
     try {
       const res = await apiClient.post('/admin/allocations/finalize/', { batch_id: selectedBatchId });
-      showToast(res.data?.message || '✓ Đã chốt phân công thành công! Bạn có thể nhấn Công Bố & Gửi Thông Báo.', 'success');
+      notify.success(res.data?.message || 'Đã chốt phân công thành công! Bạn có thể nhấn Công Bố & Gửi Thông Báo.');
       await fetchBatches();
       await fetchData();
     } catch (err: any) {
-      const errMsg = err.response?.data?.error || err.response?.data?.detail || err.message || 'Lỗi chốt phân công';
-      showToast(`❌ ${errMsg}`, 'error');
+      notifyError('Lỗi chốt phân công', err);
     }
   };
 
@@ -205,22 +201,25 @@ export const AllocationsPage: React.FC = () => {
     if (!selectedBatchId || sendingEmails || matching || loading) return;
 
     if (isAllocationPublished) {
-      showToast('ℹ️ Đợt này đã được công bố kết quả phân công trước đó.', 'info');
+      notify.info('Đợt này đã được công bố kết quả phân công trước đó.');
       return;
     }
 
     if (unassignedCount > 0) {
-      showToast(
-        `⚠️ Vẫn còn ${unassignedCount} sinh viên chưa được phân công GVHD. Vui lòng hoàn tất phân công trước khi công bố!`,
-        'error'
+      notify.error(
+        `Vẫn còn ${unassignedCount} sinh viên chưa được phân công GVHD. Vui lòng hoàn tất phân công trước khi công bố!`
       );
       return;
     }
 
     // Nếu chưa chốt phân công (đang ở giai đoạn phân công): Tự động hỗ trợ Chốt và Công bố liền mạch
     if (!isAllocationLocked) {
-      const confirmAll = confirm(
-        'Đợt này chưa được chốt danh sách. Bạn có xác nhận muốn CHỐT PHÂN CÔNG và CÔNG BỐ KẾT QUẢ (gửi thông báo cho toàn bộ Giảng viên & Sinh viên) ngay bây giờ?'
+      const confirmAll = await confirmDialog(
+        'Đợt này chưa được chốt danh sách. Bạn có xác nhận muốn CHỐT PHÂN CÔNG và CÔNG BỐ KẾT QUẢ (gửi thông báo cho toàn bộ Giảng viên & Sinh viên) ngay bây giờ?',
+        {
+          title: 'Chốt & Công bố phân công',
+          confirmText: 'Chốt & Công bố',
+        }
       );
       if (!confirmAll) return;
 
@@ -229,21 +228,19 @@ export const AllocationsPage: React.FC = () => {
         // Bước 1: Gọi chốt phân công
         const finalizeRes = await apiClient.post('/admin/allocations/finalize/', { batch_id: selectedBatchId });
         if (finalizeRes.data && finalizeRes.data.success === false) {
-          showToast(`❌ ${finalizeRes.data.error || 'Lỗi khi chốt phân công'}`, 'error');
+          notify.error(finalizeRes.data.error || 'Lỗi khi chốt phân công');
           return;
         }
 
         // Bước 2: Gọi công bố và phát thông báo
         const pubRes = await apiClient.post('/admin/allocations/publish/', { batch_id: selectedBatchId });
-        showToast(
-          pubRes.data?.message || '✓ Đã chốt, công bố và gửi thông báo thành công! Chuyển sang Giai đoạn 3.',
-          'success'
+        notify.success(
+          pubRes.data?.message || 'Đã chốt, công bố và gửi thông báo thành công! Chuyển sang Giai đoạn 3.'
         );
         await fetchBatches();
         await fetchData();
       } catch (err: any) {
-        const errMsg = err.response?.data?.error || err.response?.data?.detail || err.message || 'Lỗi công bố phân công';
-        showToast(`❌ ${errMsg}`, 'error');
+        notifyError('Lỗi công bố phân công', err);
       } finally {
         setSendingEmails(false);
       }
@@ -251,17 +248,23 @@ export const AllocationsPage: React.FC = () => {
     }
 
     // Nếu đã chốt phân công rồi (PHASE_2_LOCKED)
-    if (!confirm('CÔNG BỐ & PHÁT THÔNG BÁO kết quả phân công cho toàn bộ Giảng viên và Sinh viên qua hệ thống?')) return;
+    const confirmPub = await confirmDialog(
+      'CÔNG BỐ & PHÁT THÔNG BÁO kết quả phân công cho toàn bộ Giảng viên và Sinh viên qua hệ thống?',
+      {
+        title: 'Công bố kết quả phân công',
+        confirmText: 'Công bố & gửi thông báo',
+      }
+    );
+    if (!confirmPub) return;
 
     try {
       setSendingEmails(true);
       const res = await apiClient.post('/admin/allocations/publish/', { batch_id: selectedBatchId });
-      showToast(res.data?.message || '✓ Đã công bố và gửi thông báo thành công! Chuyển sang Giai đoạn 3.', 'success');
+      notify.success(res.data?.message || 'Đã công bố và gửi thông báo thành công! Chuyển sang Giai đoạn 3.');
       await fetchBatches();
       await fetchData();
     } catch (err: any) {
-      const errMsg = err.response?.data?.error || err.response?.data?.detail || err.message || 'Lỗi công bố';
-      showToast(`❌ ${errMsg}`, 'error');
+      notifyError('Lỗi công bố phân công', err);
     } finally {
       setSendingEmails(false);
     }
@@ -283,29 +286,34 @@ export const AllocationsPage: React.FC = () => {
         supervisor_id: Number(selectedSupervisorId),
         batch_id: selectedBatchId,
       });
-      showToast(`✓ Đã override phân công thủ công cho SV ${overrideStudent.student_reg_no} thành công!`, 'success');
+      notify.success(`Đã override phân công thủ công cho SV ${overrideStudent.student_reg_no} thành công!`);
       setShowOverrideModal(false);
       setOverrideStudent(null);
       await fetchBatches();
       await fetchData();
     } catch (err: any) {
-      const errMsg = err.response?.data?.error || err.response?.data?.detail || err.message || 'Lỗi override';
-      showToast(`❌ ${errMsg}`, 'error');
+      notifyError('Lỗi điều chỉnh phân công', err);
     }
   };
 
   const handleOpenSupplementary = async () => {
     if (!selectedBatchId || togglingSupplementary) return;
-    if (!confirm('Mở đăng ký nguyện vọng bổ sung cho sinh viên chưa có GVHD? (Các sinh viên đã có GVHD sẽ được giữ nguyên tuyệt đối)')) return;
+    const ok = await confirmDialog(
+      'Mở đăng ký nguyện vọng bổ sung cho sinh viên chưa có GVHD? (Các sinh viên đã có GVHD sẽ được giữ nguyên tuyệt đối)',
+      {
+        title: 'Mở đăng ký nguyện vọng bổ sung',
+        confirmText: 'Mở ĐK bổ sung',
+      }
+    );
+    if (!ok) return;
     try {
       setTogglingSupplementary(true);
       const res = await apiClient.post(`/admin/batches/${selectedBatchId}/supplementary/open/`);
-      showToast(res.data?.message || '✓ Đã mở đăng ký bổ sung cho SV chưa có GVHD.', 'success');
+      notify.success(res.data?.message || 'Đã mở đăng ký bổ sung cho SV chưa có GVHD.');
       await fetchBatches();
       await fetchData();
     } catch (err: any) {
-      const errMsg = err.response?.data?.detail || err.response?.data?.error || err.message || 'Không thể mở ĐK bổ sung';
-      showToast(`❌ ${errMsg}`, 'error');
+      notifyError('Không thể mở ĐK bổ sung', err);
     } finally {
       setTogglingSupplementary(false);
     }
@@ -313,19 +321,25 @@ export const AllocationsPage: React.FC = () => {
 
   const handleFinalizeSupplementary = async () => {
     if (!selectedBatchId || togglingSupplementary) return;
-    if (!confirm('Chốt đăng ký bổ sung & tự động chạy ghép GVHD cho các SV còn thiếu (không xáo trộn SV đã ghép)?')) return;
+    const ok = await confirmDialog(
+      'Chốt đăng ký bổ sung & tự động chạy ghép GVHD cho các SV còn thiếu (không xáo trộn SV đã ghép)?',
+      {
+        title: 'Chốt đăng ký bổ sung',
+        confirmText: 'Chốt & tự động ghép',
+      }
+    );
+    if (!ok) return;
     try {
       setTogglingSupplementary(true);
       const res = await apiClient.post(`/admin/batches/${selectedBatchId}/supplementary/finalize/`, {
         run_auto_allocate: true,
       });
       if (res.data?.allocation) setMatchResult(res.data.allocation);
-      showToast(res.data?.message || '✓ Đã chốt đăng ký bổ sung thành công!', 'success');
+      notify.success(res.data?.message || 'Đã chốt đăng ký bổ sung thành công!');
       await fetchBatches();
       await fetchData();
     } catch (err: any) {
-      const errMsg = err.response?.data?.detail || err.response?.data?.error || err.message || 'Lỗi chốt ĐK bổ sung';
-      showToast(`❌ ${errMsg}`, 'error');
+      notifyError('Lỗi chốt ĐK bổ sung', err);
     } finally {
       setTogglingSupplementary(false);
     }
@@ -350,7 +364,12 @@ export const AllocationsPage: React.FC = () => {
               {batches.map((b) => {
                 const code = (b.batch_code || '').trim();
                 const name = (b.batch_name || '').trim();
-                const prog = b.program_type === 'ENGINEER' ? 'Kỹ Sư' : 'Cử Nhân';
+                const prog =
+                  b.program_type === 'ENGINEER'
+                    ? 'Kỹ Sư'
+                    : b.program_type === 'BACHELOR'
+                    ? 'Cử Nhân'
+                    : 'Cử Nhân & Kỹ Sư';
                 const label = code && name && code !== name ? `${code} – ${name} (${prog})` : `${name || code} (${prog})`;
                 return (
                   <option key={b.id} value={b.id}>
@@ -634,10 +653,18 @@ export const AllocationsPage: React.FC = () => {
                               <span className="text-xs text-slate-400 italic">Đề tài gợi ý GV</span>
                             ) : (
                               <button
+                                type="button"
                                 onClick={() => handleOpenOverride(proj)}
+                                disabled={isAllocationLocked || isAllocationPublished || Boolean(currentBatch?.is_closed)}
                                 className="utc-btn-override"
-                                style={!proj.supervisor ? { background: '#2563eb', color: '#fff' } : undefined}
-                                title={proj.supervisor ? 'Chỉnh sửa / Override phân công cho SV này' : 'Phân công GVHD cho sinh viên này'}
+                                style={!proj.supervisor && !isAllocationLocked && !isAllocationPublished && !currentBatch?.is_closed ? { background: '#2563eb', color: '#fff' } : undefined}
+                                title={
+                                  isAllocationLocked || isAllocationPublished || currentBatch?.is_closed
+                                    ? 'Phân công đã chốt hoặc đợt đã đóng, không thể điều chỉnh'
+                                    : proj.supervisor
+                                    ? 'Chỉnh sửa / Override phân công cho SV này'
+                                    : 'Phân công GVHD cho sinh viên này'
+                                }
                               >
                                 ✏️ {proj.supervisor ? 'Override' : 'Phân công'}
                               </button>
@@ -708,33 +735,35 @@ export const AllocationsPage: React.FC = () => {
                 <button onClick={() => setShowOverrideModal(false)} className="utc-btn-close">✕</button>
               </div>
               <form onSubmit={handleSaveOverride}>
-                <div className="utc-override-info">
-                  <p>Sinh viên: <strong>{formatFullName(overrideStudent.student_name)}</strong> (MSSV: {overrideStudent.student_reg_no})</p>
-                  <p>Chương trình: <strong>{overrideStudent.education_program === 'ENGINEER' ? 'Kỹ sư (Yêu cầu GVHD tối thiểu TS)' : 'Cử nhân'}</strong></p>
-                  <p>GVHD hiện tại: <strong>{formatFullName(overrideStudent.supervisor_name) || 'Chưa phân công'}</strong></p>
-                  {overrideStudent.preference_1_name && (
-                    <p style={{ fontSize: '0.82rem', color: '#1d4ed8', marginTop: '0.25rem' }}>
-                      💡 Nguyện vọng của SV: <strong>NV1: {formatFullName(overrideStudent.preference_1_name)}</strong>
-                      {overrideStudent.preference_2_name ? ` | NV2: ${formatFullName(overrideStudent.preference_2_name)}` : ''}
-                    </p>
-                  )}
-                </div>
+                <div className="utc-modal-body">
+                  <div className="utc-override-info">
+                    <p>Sinh viên: <strong>{formatFullName(overrideStudent.student_name)}</strong> (MSSV: {overrideStudent.student_reg_no})</p>
+                    <p>Chương trình: <strong>{overrideStudent.education_program === 'ENGINEER' ? 'Kỹ sư (Yêu cầu GVHD tối thiểu TS)' : 'Cử nhân'}</strong></p>
+                    <p>GVHD hiện tại: <strong>{formatFullName(overrideStudent.supervisor_name) || 'Chưa phân công'}</strong></p>
+                    {overrideStudent.preference_1_name && (
+                      <p style={{ fontSize: '0.82rem', color: '#1d4ed8', marginTop: '0.25rem' }}>
+                        💡 Nguyện vọng của SV: <strong>NV1: {formatFullName(overrideStudent.preference_1_name)}</strong>
+                        {overrideStudent.preference_2_name ? ` | NV2: ${formatFullName(overrideStudent.preference_2_name)}` : ''}
+                      </p>
+                    )}
+                  </div>
 
-                <div className="utc-form-group">
-                  <label>Chọn Giảng Viên Hướng Dẫn Mới (Override):</label>
-                  <select
-                    className="utc-input"
-                    value={selectedSupervisorId}
-                    onChange={(e) => setSelectedSupervisorId(Number(e.target.value))}
-                    required
-                  >
-                    <option value="">-- Chọn giảng viên --</option>
-                    {quotas.map((q) => (
-                      <option key={q.supervisor} value={q.supervisor}>
-                        {formatFullName(q.supervisor_name)} ({q.academic_title || 'ThS'}) - Còn trống: {Math.max(0, q.max_total_quota - q.current_assigned)} chỗ
-                      </option>
-                    ))}
-                  </select>
+                  <div className="utc-form-group">
+                    <label>Chọn Giảng Viên Hướng Dẫn Mới (Override):</label>
+                    <select
+                      className="utc-input"
+                      value={selectedSupervisorId}
+                      onChange={(e) => setSelectedSupervisorId(Number(e.target.value))}
+                      required
+                    >
+                      <option value="">-- Chọn giảng viên --</option>
+                      {quotas.map((q) => (
+                        <option key={q.supervisor} value={q.supervisor}>
+                          {formatFullName(q.supervisor_name)} ({q.academic_title || 'ThS'}) - Còn trống: {Math.max(0, q.max_total_quota - q.current_assigned)} chỗ
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
                 <div className="utc-modal-foot">
@@ -742,22 +771,6 @@ export const AllocationsPage: React.FC = () => {
                   <button type="submit" className="utc-btn-primary">Xác Nhận Override</button>
                 </div>
               </form>
-            </div>
-          </div>
-        )}
-
-        {/* TOAST NOTIFICATION POPUP */}
-        {toast && (
-          <div className="utc-toast-container">
-            <div className={`utc-toast-item ${toast.type}`}>
-              <span>{toast.message}</span>
-              <button
-                type="button"
-                onClick={() => setToast(null)}
-                className="utc-toast-close"
-              >
-                ✕
-              </button>
             </div>
           </div>
         )}

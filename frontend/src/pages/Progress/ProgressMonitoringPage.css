@@ -72,10 +72,58 @@
 
 .utc-stage-pill {
   display: inline-block;
-  padding: 0.2rem 0.5rem;
+  padding: 0.25rem 0.6rem;
   background: #f1f5f9;
   border-radius: 6px;
-  font-size: 0.75rem;
+  font-size: 0.76rem;
   font-weight: 700;
   color: #475569;
+  border: 1px solid #e2e8f0;
+}
+
+[data-theme='dark'] .utc-progress-header-bar,
+[data-theme='dark'] .utc-prog-card,
+[data-theme='dark'] .utc-prog-table-card {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+[data-theme='dark'] .utc-progress-header-info h3,
+[data-theme='dark'] .utc-prog-table-card h4 {
+  color: #f8fafc;
+}
+
+[data-theme='dark'] .utc-progress-header-info p,
+[data-theme='dark'] .prog-label,
+[data-theme='dark'] .prog-sub {
+  color: #94a3b8;
+}
+
+@media (max-width: 1024px) {
+  .utc-progress-header-bar,
+  .utc-prog-table-card {
+    padding: 1.15rem;
+  }
+
+  .utc-prog-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .utc-progress-header-bar,
+  .utc-prog-table-card {
+    padding: 1rem;
+  }
+
+  .utc-prog-metric-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+[data-theme='dark'] .utc-stage-pill {
+  background: #0f172a;
+  border-color: #334155;
+  color: #cbd5e1;
 }

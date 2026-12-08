@@ -16,6 +16,7 @@ import './UserManagementPage.css';
 import '../../components/common/Modal.css';
 import { useDebounce } from '../../hooks/useDebounce';
 import { formatFullName, formatDepartmentName } from '../../utils/nameHelper';
+import { notify, notifyError, confirmDialog, getBlobErrorMessage } from '../../utils/notify';
 
 export const UserManagementPage: React.FC = () => {
   // Data state
@@ -67,12 +68,14 @@ export const UserManagementPage: React.FC = () => {
   const [createPhone, setCreatePhone] = useState('');
   const [createMajor, setCreateMajor] = useState<MajorType>('CNTT');
   const [createProgram, setCreateProgram] = useState<ProgramType>('DAI_TRA');
+  const [createEducationProgram, setCreateEducationProgram] = useState<'BACHELOR' | 'ENGINEER'>('BACHELOR');
   const [createClassName, setCreateClassName] = useState('');
   const [createBatchId, setCreateBatchId] = useState<number | ''>('');
   const [createPasswordStrategy, setCreatePasswordStrategy] = useState<PasswordStrategy>('MSSV');
   const [createCustomPassword, setCreateCustomPassword] = useState('');
+  const [emailManuallyEdited, setEmailManuallyEdited] = useState(false);
   // Supervisor specific
-  const [createAcademicTitle, setCreateAcademicTitle] = useState('TS.');
+  const [createAcademicTitle, setCreateAcademicTitle] = useState('TS');
   const [createDepartment, setCreateDepartment] = useState('Khoa CNTT - ĐHGTVT');
   const [createIsExternal, setCreateIsExternal] = useState(false);
   const [createMaxQuota, setCreateMaxQuota] = useState(5);
@@ -94,6 +97,9 @@ export const UserManagementPage: React.FC = () => {
   const [importLoading, setImportLoading] = useState(false);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+
+  // Drag-and-drop state for bulk import
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   // Reset Password Modal state
   const [resetStrategy, setResetStrategy] = useState<PasswordStrategy>('MSSV');
@@ -125,15 +131,12 @@ export const UserManagementPage: React.FC = () => {
   };
 
   const handleToggleNameSort = () => {
-    setNameSortOrder((prev) => {
-      const next = prev === 'none' ? 'asc' : prev === 'asc' ? 'desc' : 'none';
-      if (next === 'none') {
-        fetchUsers();
-      } else {
-        setUsers((current) => sortVietnameseUsers(current, next));
-      }
-      return next;
-    });
+    const next: 'none' | 'asc' | 'desc' =
+      nameSortOrder === 'none' ? 'asc' : nameSortOrder === 'asc' ? 'desc' : 'none';
+    setNameSortOrder(next);
+    if (next !== 'none') {
+      setUsers((current) => sortVietnameseUsers(current, next));
+    }
   };
 
   // Load Batches & Classes
@@ -193,6 +196,7 @@ export const UserManagementPage: React.FC = () => {
       if (res.counts) setCounts(res.counts);
     } catch (e) {
       console.error(e);
+      notifyError('Không thể tải danh sách người dùng', e);
     } finally {
       setLoading(false);
     }
@@ -255,6 +259,7 @@ export const UserManagementPage: React.FC = () => {
     setSupervisorFilter('');
     setBatchFilter('');
     setMajorFilter('ALL');
+    setCurrentPage(1);
   };
 
   // Handle Tab Switch
@@ -267,6 +272,7 @@ export const UserManagementPage: React.FC = () => {
     setIsActiveFilter('');
     setBatchFilter('');
     setMajorFilter('ALL');
+    setCurrentPage(1);
   };
 
   // Handle Create User
@@ -291,6 +297,7 @@ export const UserManagementPage: React.FC = () => {
         payload.registration_no = createUsername.trim();
         payload.major = createMajor;
         payload.program_type = createProgram;
+        payload.education_program = createEducationProgram;
         payload.class_name = createClassName.trim();
         payload.academic_batch_id = createBatchId ? Number(createBatchId) : null;
         payload.password_strategy = createPasswordStrategy;
@@ -307,8 +314,8 @@ export const UserManagementPage: React.FC = () => {
         payload.custom_password = createCustomPassword.trim();
       } else {
         payload.external_institution = createInstitution.trim();
+        payload.password_strategy = createPasswordStrategy;
         payload.custom_password = createCustomPassword.trim();
-        payload.password_strategy = 'CUSTOM';
       }
 
       const res = await usersApi.createUser(payload);
@@ -322,6 +329,7 @@ export const UserManagementPage: React.FC = () => {
       setCreateLastName('');
       setCreateFirstName('');
       setCreateEmail('');
+      setEmailManuallyEdited(false);
       setCreatePhone('');
       setCreateClassName('');
       setCreateCustomPassword('');
@@ -393,6 +401,7 @@ export const UserManagementPage: React.FC = () => {
       setResetCustomPassword('');
     } catch (err: any) {
       console.error(err);
+      notifyError('Không thể đặt lại mật khẩu', err);
     } finally {
       setResetLoading(false);
     }
@@ -416,30 +425,36 @@ export const UserManagementPage: React.FC = () => {
     try {
       if (confirmActionType === 'status') {
         await usersApi.updateUser(selectedUser.id, { is_active: !selectedUser.is_active });
+        notify.success(selectedUser.is_active ? `Đã vô hiệu hóa tài khoản ${selectedUser.username}.` : `Đã kích hoạt lại tài khoản ${selectedUser.username}.`);
       } else if (confirmActionType === 'delete') {
         await usersApi.deleteUser(selectedUser.id);
+        notify.success(`Đã xóa tài khoản ${selectedUser.username}.`);
       }
       setShowConfirmModal(false);
       fetchUsers();
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      notifyError('Thao tác thất bại', err);
     }
   };
 
   // Download Template
   const handleDownloadTemplate = async () => {
     try {
-      const blob = await usersApi.downloadTemplate('student');
+      const templateType = activeTab === 'supervisor' ? 'supervisor' : 'student';
+      const blob = await usersApi.downloadTemplate(templateType);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'Mau_Import_Sinh_Vien_UTC.xlsx';
+      a.download = templateType === 'supervisor' ? 'Mau_Import_Giang_Vien_UTC.xlsx' : 'Mau_Import_Sinh_Vien_UTC.xlsx';
       document.body.appendChild(a);
       a.click();
       a.remove();
-      window.URL.revokeObjectURL(url);
-    } catch (err) {
+      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+    } catch (err: any) {
       console.error('Download template error:', err);
+      const msg = await getBlobErrorMessage(err);
+      notifyError('Không thể tải file mẫu', msg);
     }
   };
 
@@ -455,7 +470,10 @@ export const UserManagementPage: React.FC = () => {
         if (programFilter) params.program_type = programFilter;
         if (batchFilter) params.batch_id = batchFilter;
         if (classFilter) params.class_id = classFilter;
+        if (supervisorFilter === 'assigned') params.has_supervisor = 'true';
+        if (supervisorFilter === 'unassigned') params.has_supervisor = 'false';
       }
+      if (isActiveFilter) params.is_active = isActiveFilter;
       const blob = await usersApi.exportUsersExcel(params);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -464,33 +482,39 @@ export const UserManagementPage: React.FC = () => {
       document.body.appendChild(a);
       a.click();
       a.remove();
-      window.URL.revokeObjectURL(url);
-    } catch (err) {
+      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+      notify.success('Đã xuất danh sách Excel thành công!');
+    } catch (err: any) {
       console.error('Export error:', err);
+      const msg = await getBlobErrorMessage(err);
+      notifyError('Lỗi xuất danh sách Excel', msg);
     }
   };
 
   // Seed Demo Data UTC
   const handleSeedDemoData = async () => {
-    const confirm = window.confirm(
+    const confirmed = await confirmDialog(
       'Hệ thống sẽ nạp/cập nhật bộ dữ liệu mẫu UTC đầy đủ gồm:\n' +
       '• Tài khoản Admin (HUNGADMIN, admin)\n' +
       '• 5 Giảng viên hướng dẫn & Quota các bộ môn (CNPM, KHMT, HTTT, MMT)\n' +
       '• 8 Sinh viên K62 đầy đủ các trạng thái để test các giai đoạn (GĐ1 - GĐ6)\n' +
       '• 2 Đợt đồ án (Cử nhân & Kỹ sư) & Lớp học phần\n' +
       '• Hội đồng bảo vệ chuẩn UTC (5 thành viên)\n\n' +
-      'Bạn có muốn tiếp tục?'
+      'Bạn có muốn tiếp tục?',
+      {
+        title: 'Nạp dữ liệu mẫu UTC (Demo)',
+        confirmText: 'Nạp dữ liệu mẫu',
+      }
     );
-    if (!confirm) return;
+    if (!confirmed) return;
 
     setSeedLoading(true);
     try {
       const res = await usersApi.seedDemoData();
-      alert(res.message || 'Nạp dữ liệu mẫu UTC thành công!');
+      notify.success(res.message || 'Nạp dữ liệu mẫu UTC thành công!');
       fetchUsers();
     } catch (err: any) {
-      const msg = err.response?.data?.error || err.message || 'Lỗi khi nạp dữ liệu mẫu.';
-      alert('Không thể nạp dữ liệu mẫu: ' + msg);
+      notifyError('Không thể nạp dữ liệu mẫu', err);
     } finally {
       setSeedLoading(false);
     }
@@ -539,14 +563,16 @@ export const UserManagementPage: React.FC = () => {
               <span>📤</span> Xuất Excel
             </button>
 
-            <button
-              className="btn-action-seed"
-              onClick={handleSeedDemoData}
-              disabled={seedLoading}
-              title="Khôi phục hoặc nạp nhanh bộ dữ liệu mẫu UTC đầy đủ các giai đoạn (GĐ1 - GĐ6)"
-            >
-              <span>⚡</span> {seedLoading ? <><span className="m-spinner" aria-hidden="true" /> Đang nạp...</> : 'Nạp Dữ Liệu Mẫu'}
-            </button>
+            {(import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_SSO === 'true') && (
+              <button
+                className="btn-action-seed"
+                onClick={handleSeedDemoData}
+                disabled={seedLoading}
+                title="Khôi phục hoặc nạp nhanh bộ dữ liệu mẫu UTC đầy đủ các giai đoạn (GĐ1 - GĐ6)"
+              >
+                <span>⚡</span> {seedLoading ? <><span className="m-spinner" aria-hidden="true" /> Đang nạp...</> : 'Nạp Dữ Liệu Mẫu'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -609,19 +635,19 @@ export const UserManagementPage: React.FC = () => {
               <span className="major-pills-label">Ngành Đào Tạo:</span>
               <button
                 className={`major-pill ${majorFilter === 'ALL' ? 'active' : ''}`}
-                onClick={() => setMajorFilter('ALL')}
+                onClick={() => { setMajorFilter('ALL'); setCurrentPage(1); }}
               >
                 Tất Cả ({counts.students})
               </button>
               <button
                 className={`major-pill ${majorFilter === 'CNTT' ? 'active' : ''}`}
-                onClick={() => setMajorFilter('CNTT')}
+                onClick={() => { setMajorFilter('CNTT'); setCurrentPage(1); }}
               >
                 💻 Công Nghệ Thông Tin ({counts.cntt_students})
               </button>
               <button
                 className={`major-pill ${majorFilter === 'KHMT' ? 'active' : ''}`}
-                onClick={() => setMajorFilter('KHMT')}
+                onClick={() => { setMajorFilter('KHMT'); setCurrentPage(1); }}
               >
                 🧠 Khoa Học Máy Tính ({counts.khmt_students})
               </button>
@@ -633,7 +659,7 @@ export const UserManagementPage: React.FC = () => {
                 <select
                   className="filter-select"
                   value={programFilter}
-                  onChange={(e) => setProgramFilter(e.target.value)}
+                  onChange={(e) => { setProgramFilter(e.target.value); setClassFilter(''); setCurrentPage(1); }}
                 >
                   <option value="">-- Tất cả chương trình & lớp --</option>
                   <option value="VIET_ANH">⭐ CNTT Việt - Anh</option>
@@ -647,7 +673,7 @@ export const UserManagementPage: React.FC = () => {
                 <select
                   className="filter-select"
                   value={batchFilter}
-                  onChange={(e) => setBatchFilter(e.target.value)}
+                  onChange={(e) => { setBatchFilter(e.target.value); setClassFilter(''); setCurrentPage(1); }}
                 >
                   <option value="">-- Tất cả Khóa / Đợt ĐATN --</option>
                   {batches.map((b) => (
@@ -663,7 +689,7 @@ export const UserManagementPage: React.FC = () => {
                   <select
                     className="filter-select"
                     value={classFilter}
-                    onChange={(e) => setClassFilter(e.target.value)}
+                    onChange={(e) => { setClassFilter(e.target.value); setCurrentPage(1); }}
                   >
                     <option value="">-- Lọc theo Lớp học phần --</option>
                     {availableClasses.map((c) => (
@@ -679,7 +705,7 @@ export const UserManagementPage: React.FC = () => {
                 <select
                   className="filter-select"
                   value={supervisorFilter}
-                  onChange={(e) => setSupervisorFilter(e.target.value)}
+                  onChange={(e) => { setSupervisorFilter(e.target.value); setCurrentPage(1); }}
                 >
                   <option value="">-- Tình trạng phân GVHD --</option>
                   <option value="assigned">Đã phân công GVHD</option>
@@ -691,7 +717,7 @@ export const UserManagementPage: React.FC = () => {
                 <select
                   className="filter-select"
                   value={isActiveFilter}
-                  onChange={(e) => setIsActiveFilter(e.target.value)}
+                  onChange={(e) => { setIsActiveFilter(e.target.value); setCurrentPage(1); }}
                 >
                   <option value="">-- Trạng thái tài khoản --</option>
                   <option value="true">Đang hoạt động</option>
@@ -705,7 +731,7 @@ export const UserManagementPage: React.FC = () => {
                   className="filter-input"
                   placeholder="🔍 Tìm MSSV, Họ tên, Lớp, SĐT..."
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
                 />
               </div>
 
@@ -764,21 +790,21 @@ export const UserManagementPage: React.FC = () => {
         {/* General Filter for Non-Student Tabs */}
         {activeTab !== 'student' && (
           <div className="student-sub-filter-card" style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <div style={{ flex: 1, minWidth: 260 }}>
+            <div style={{ flex: 1, minWidth: 'min(260px, 100%)' }}>
               <input
                 type="text"
                 className="filter-input"
                 placeholder="🔍 Tìm kiếm theo Mã, Họ tên, Email, Bộ môn..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
               />
             </div>
             <div>
               <select
                 className="filter-select"
                 value={isActiveFilter}
-                onChange={(e) => setIsActiveFilter(e.target.value)}
-                style={{ width: 180 }}
+                onChange={(e) => { setIsActiveFilter(e.target.value); setCurrentPage(1); }}
+                style={{ width: 'min(180px, 100%)' }}
               >
                 <option value="">-- Tất cả trạng thái --</option>
                 <option value="true">Đang hoạt động</option>
@@ -860,7 +886,7 @@ export const UserManagementPage: React.FC = () => {
                       boxShadow: '0 4px 12px rgba(2, 132, 199, 0.25)'
                     }}
                   >
-                    🔄 Đặt lại bộ lọc để xem toàn bộ danh sách ({activeTab === 'student' ? counts.students : activeTab === 'supervisor' ? counts.supervisors : activeTab === 'committee_member' ? counts.committee : activeTab === 'external_examiner' ? counts.external : counts.admins} tài khoản)
+                    🔄 Đặt lại bộ lọc để xem toàn bộ danh sách ({activeTab === 'student' ? counts.students : activeTab === 'supervisor' ? counts.supervisors : activeTab === 'committee_member' ? counts.committee : activeTab === 'external_examiner' ? counts.external : activeTab === 'academic_staff' ? (counts.academic_staff || 0) : counts.admins} tài khoản)
                   </button>
                 </div>
               ) : (
@@ -1129,11 +1155,11 @@ export const UserManagementPage: React.FC = () => {
 
         {/* Pagination Toolbar */}
         {total > 0 && (
-          <div className="pagination-bar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 20px', background: '#fff', borderRadius: '8px', marginTop: '14px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+          <div className="pagination-bar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', padding: '14px 20px', background: '#fff', borderRadius: '8px', marginTop: '14px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
             <div style={{ color: '#64748b', fontSize: '14px' }}>
               Hiển thị <strong>{users.length}</strong> trên <strong>{total}</strong> tài khoản (Trang {currentPage} / {totalPages})
             </div>
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
               <select
                 value={pageSize}
                 onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
@@ -1200,7 +1226,7 @@ export const UserManagementPage: React.FC = () => {
                     <label style={{ display: 'block', fontWeight: 700, fontSize: '0.85rem', marginBottom: 6 }}>
                       Vai Trò Cần Cấp Tài Khoản
                     </label>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem' }}>
+                    <div className="utc-resp-grid-3" style={{ gap: '0.5rem' }}>
                       {[
                         { role: 'student', label: '🎓 Sinh Viên' },
                         { role: 'supervisor', label: '👨‍🏫 Giảng Viên' },
@@ -1232,7 +1258,7 @@ export const UserManagementPage: React.FC = () => {
                   </div>
 
                   {/* Common fields: Username / MSSV / Mã GV */}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div className="utc-resp-grid-2">
                     <div>
                       <label style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', marginBottom: 4 }}>
                         {createRole === 'student' ? 'Mã sinh viên (MSSV) *' : createRole === 'supervisor' ? 'Mã giảng viên (Mã GV) *' : 'Tên đăng nhập (Username) *'}
@@ -1243,9 +1269,11 @@ export const UserManagementPage: React.FC = () => {
                         placeholder={createRole === 'student' ? 'vd: 201200123' : 'vd: gv_nguyenan'}
                         value={createUsername}
                         onChange={(e) => {
-                          setCreateUsername(e.target.value);
-                          if (createRole === 'student' && !createEmail) {
-                            setCreateEmail(`${e.target.value.trim().toLowerCase()}@lms.utc.edu.vn`);
+                          const val = e.target.value;
+                          setCreateUsername(val);
+                          if (createRole === 'student' && !emailManuallyEdited) {
+                            const cleaned = val.trim().toLowerCase();
+                            setCreateEmail(cleaned ? `${cleaned}@sv.utc.edu.vn` : '');
                           }
                         }}
                         style={{ width: '100%', padding: '0.55rem 0.75rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
@@ -1258,16 +1286,20 @@ export const UserManagementPage: React.FC = () => {
                       </label>
                       <input
                         type="email"
-                        placeholder="vd: student@lms.utc.edu.vn"
+                        placeholder={createRole === 'student' ? 'vd: student@sv.utc.edu.vn' : 'vd: gv@utc.edu.vn'}
                         value={createEmail}
-                        onChange={(e) => setCreateEmail(e.target.value)}
+                        onChange={(e) => {
+                          const nextEmail = e.target.value;
+                          setCreateEmail(nextEmail);
+                          setEmailManuallyEdited(nextEmail.trim().length > 0);
+                        }}
                         style={{ width: '100%', padding: '0.55rem 0.75rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
                       />
                     </div>
                   </div>
 
                   {/* Name fields */}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '0.75rem' }}>
+                  <div className="utc-resp-grid-12-1">
                     <div>
                       <label style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', marginBottom: 4 }}>Họ và Tên đệm</label>
                       <input
@@ -1294,7 +1326,7 @@ export const UserManagementPage: React.FC = () => {
                   {/* Student Specific Fields */}
                   {createRole === 'student' && (
                     <>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                      <div className="utc-resp-grid-2">
                         <div>
                           <label style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', marginBottom: 4 }}>Ngành đào tạo</label>
                           <select
@@ -1332,7 +1364,7 @@ export const UserManagementPage: React.FC = () => {
                         </div>
                       </div>
 
-                      <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '0.75rem' }}>
+                      <div className="utc-resp-grid-12-1">
                         <div>
                           <label style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', marginBottom: 4 }}>Lớp sinh hoạt / Lớp HP</label>
                           <input
@@ -1360,13 +1392,25 @@ export const UserManagementPage: React.FC = () => {
                           </select>
                         </div>
                       </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', marginBottom: 4 }}>Bậc / Hệ đào tạo UTC</label>
+                        <select
+                          value={createEducationProgram}
+                          onChange={(e) => setCreateEducationProgram(e.target.value as 'BACHELOR' | 'ENGINEER')}
+                          style={{ width: '100%', padding: '0.55rem 0.75rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
+                        >
+                          <option value="BACHELOR">🎓 Cử nhân (BACHELOR)</option>
+                          <option value="ENGINEER">⚙️ Kỹ sư (ENGINEER)</option>
+                        </select>
+                      </div>
                     </>
                   )}
 
                   {/* Supervisor Specific Fields */}
                   {createRole === 'supervisor' && (
                     <>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '0.75rem' }}>
+                      <div className="utc-resp-grid-1-2">
                         <div>
                           <label style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', marginBottom: 4 }}>Học hàm / Học vị</label>
                           <select
@@ -1374,11 +1418,11 @@ export const UserManagementPage: React.FC = () => {
                             onChange={(e) => setCreateAcademicTitle(e.target.value)}
                             style={{ width: '100%', padding: '0.55rem 0.75rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
                           >
-                            <option value="TS.">TS.</option>
-                            <option value="PGS.TS.">PGS.TS.</option>
-                            <option value="GS.TS.">GS.TS.</option>
-                            <option value="ThS.">ThS.</option>
-                            <option value="GV.">GV.</option>
+                            <option value="TS">TS</option>
+                            <option value="PGS.TS">PGS.TS</option>
+                            <option value="GS.TS">GS.TS</option>
+                            <option value="ThS">ThS</option>
+                            <option value="GV">GV</option>
                           </select>
                         </div>
 
@@ -1393,7 +1437,7 @@ export const UserManagementPage: React.FC = () => {
                         </div>
                       </div>
 
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem' }}>
+                      <div className="utc-resp-grid-3">
                         <div>
                           <label style={{ display: 'block', fontWeight: 600, fontSize: '0.8rem', marginBottom: 4 }}>Quota Việt Anh</label>
                           <input
@@ -1498,7 +1542,7 @@ export const UserManagementPage: React.FC = () => {
                 </div>
 
                 <div className="modal-footer">
-                  <button type="button" onClick={() => setShowCreateModal(false)}>Đóng</button>
+                  <button type="button" onClick={() => setShowCreateModal(false)} className="btn-action-outline">Đóng</button>
                   <button
                     type="submit"
                     disabled={createLoading}
@@ -1533,8 +1577,29 @@ export const UserManagementPage: React.FC = () => {
 
                     {/* File Upload Dropzone */}
                     <div
-                      className="import-dropzone"
+                      className={`import-dropzone${isDraggingFile ? ' drag-active' : ''}`}
+                      style={isDraggingFile ? { borderColor: '#0284c7', background: '#f0f9ff' } : undefined}
                       onClick={() => document.getElementById('excelFileInput')?.click()}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (!isDraggingFile) setIsDraggingFile(true);
+                      }}
+                      onDragLeave={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsDraggingFile(false);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsDraggingFile(false);
+                        const dropped = e.dataTransfer?.files?.[0];
+                        if (dropped) {
+                          setImportFile(dropped);
+                          setImportError(null);
+                        }
+                      }}
                     >
                       <input
                         id="excelFileInput"
@@ -1566,7 +1631,7 @@ export const UserManagementPage: React.FC = () => {
                     </div>
 
                     {/* Batch & Major Defaults */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div className="utc-resp-grid-2">
                       <div>
                         <label style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', marginBottom: 4 }}>
                           Áp dụng cho Khóa / Đợt ĐATN *
@@ -1647,7 +1712,7 @@ export const UserManagementPage: React.FC = () => {
                               onClick={(e) => e.stopPropagation()}
                               onChange={(e) => setImportFixedPassword(e.target.value)}
                               placeholder="vd: UTC@2026"
-                              style={{ width: 220, padding: '0.4rem 0.6rem', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
+                              style={{ width: '100%', maxWidth: 240, padding: '0.4rem 0.6rem', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
                             />
                           )}
                         </div>
@@ -1678,8 +1743,8 @@ export const UserManagementPage: React.FC = () => {
                       <span>📋</span> Tải File Mẫu Chuẩn UTC
                     </button>
 
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
-                      <button type="button" onClick={() => setShowImportModal(false)}>Hủy</button>
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <button type="button" onClick={() => setShowImportModal(false)} className="btn-action-outline">Hủy</button>
                       <button
                         type="submit"
                         disabled={importLoading || !importFile}
@@ -1718,7 +1783,7 @@ export const UserManagementPage: React.FC = () => {
                       📋 Danh Sách Tài Khoản Vừa Được Cấp Phát ({importResult.created_accounts.length})
                     </h4>
 
-                    <div style={{ maxHeight: 280, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 8 }}>
+                    <div style={{ maxHeight: 280, overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: 8 }}>
                       <table className="m-stagger user-table" style={{ fontSize: '0.8rem' }}>
                         <thead>
                           <tr>
@@ -1756,7 +1821,7 @@ export const UserManagementPage: React.FC = () => {
                     <button type="button" onClick={handleExportUsers} className="btn-action-primary">
                       <span>📥</span> Xuất Danh Sách Ra Excel
                     </button>
-                    <button type="button" onClick={() => setShowImportModal(false)}>
+                    <button type="button" onClick={() => setShowImportModal(false)} className="btn-action-outline">
                       Hoàn Tất & Đóng
                     </button>
                   </div>
@@ -1841,7 +1906,7 @@ export const UserManagementPage: React.FC = () => {
                 </div>
 
                 <div className="modal-footer">
-                  <button type="button" onClick={() => setShowResetModal(false)}>Đóng</button>
+                  <button type="button" onClick={() => setShowResetModal(false)} className="btn-action-outline">Đóng</button>
                   <button
                     type="submit"
                     disabled={resetLoading}
@@ -1879,7 +1944,7 @@ export const UserManagementPage: React.FC = () => {
                 )}
               </div>
               <div className="modal-footer">
-                <button type="button" onClick={() => setShowConfirmModal(false)}>Hủy</button>
+                <button type="button" onClick={() => setShowConfirmModal(false)} className="btn-action-outline">Hủy</button>
                 <button
                   type="button"
                   onClick={confirmAction}

@@ -136,6 +136,11 @@ table.m-stagger tbody > tr {
   border-radius: 8px;
 }
 
+[data-theme='dark'] .m-skeleton {
+  background: linear-gradient(90deg, #1e293b 25%, #334155 37%, #1e293b 63%);
+  background-size: 400% 100%;
+}
+
 /* ---------- Tôn trọng cài đặt "Giảm chuyển động" của hệ điều hành ---------- */
 @media (prefers-reduced-motion: reduce) {
   *,

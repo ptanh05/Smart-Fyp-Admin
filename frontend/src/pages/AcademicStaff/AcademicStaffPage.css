@@ -61,6 +61,8 @@
   border-radius: 10px;
   border: 1px solid #e2e8f0;
   width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 
 .utc-academic-tab-btn {
@@ -523,5 +525,98 @@
   to {
     opacity: 1;
     transform: scale(1);
+  }
+}
+
+@media (max-width: 1024px) {
+  .utc-academic-header-bar {
+    padding: 1.15rem;
+  }
+
+  .utc-print-sheet {
+    padding: 1.5rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .utc-academic-header-bar {
+    padding: 1rem;
+  }
+
+  .utc-academic-title-wrap h3 {
+    font-size: 1.15rem;
+    flex-wrap: wrap;
+  }
+
+  .utc-academic-actions {
+    width: 100%;
+  }
+
+  .utc-academic-tab-btn {
+    padding: 0.5rem 0.85rem;
+    font-size: 0.84rem;
+  }
+
+  .utc-print-sheet {
+    padding: 1rem;
+  }
+
+  .print-header-grid,
+  .print-sign-grid {
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+
+  .print-sign-box {
+    width: 45%;
+  }
+}
+
+@media print {
+  .admin-sidebar,
+  .admin-header,
+  .utc-academic-tabs,
+  .utc-controls-bar,
+  .utc-modal-footer,
+  .utc-modal-close {
+    display: none !important;
+  }
+
+  .admin-layout,
+  .admin-main-content,
+  .admin-content {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .utc-modal-backdrop {
+    position: static !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+  }
+
+  .utc-modal-print-window {
+    max-width: none !important;
+    max-height: none !important;
+    width: 100% !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+
+  .utc-modal-body {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  .utc-print-sheet {
+    padding: 0 !important;
+  }
+
+  .utc-table-scroll {
+    overflow: visible !important;
   }
 }

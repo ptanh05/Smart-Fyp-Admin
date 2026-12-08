@@ -28,3 +28,23 @@
   font-weight: 700;
   color: #475569;
 }
+
+@media (max-width: 1024px) {
+  .audit-table th,
+  .audit-table td {
+    padding: 0.65rem 0.8rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .audit-table th,
+  .audit-table td {
+    padding: 0.55rem 0.65rem;
+    font-size: 0.82rem;
+  }
+
+  .audit-log-viewer .utc-pagination {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+}

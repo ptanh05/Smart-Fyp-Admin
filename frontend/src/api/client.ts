@@ -24,6 +24,11 @@ let memoryAccessToken: string | null = null;
 
 export const setAccessToken = (token: string | null) => {
   memoryAccessToken = token;
+  if (token) {
+    apiClient.defaults.headers.common.Authorization = `Bearer ${token}`;
+  } else {
+    delete apiClient.defaults.headers.common.Authorization;
+  }
 };
 
 export const getAccessToken = (): string | null => {

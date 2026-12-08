@@ -25,6 +25,7 @@ def invalidate_user_summary_cache():
     cache.delete(SECURITY_METRICS_CACHE_KEY)
 from .models import (
     CustomUser,
+    AcademicStaff,
     AuditLog,
     AcademicBatch,
     CourseClass,
@@ -190,14 +191,27 @@ class AdminLoginAPIView(APIView):
         lockout_minutes = max(1, get_security_policy_int("lockout_minutes", 15))
         lock_ttl = lockout_minutes * 60
 
-        lock_key = f"login_lock_{identifier}"
-        if cache.get(lock_key):
+        norm_id = identifier.strip().lower()
+        client_ip = (
+            (request.META.get("HTTP_X_FORWARDED_FOR") or "").split(",")[0].strip()
+            or request.META.get("REMOTE_ADDR", "")
+            or "unknown"
+        )
+        lock_key_id = f"login_lock_id_{norm_id}"
+        lock_key_ip = f"login_lock_ip_{client_ip}_{norm_id}"
+        user = CustomUser.objects.filter(Q(username__iexact=norm_id) | Q(email__iexact=norm_id)).first()
+        lock_key_user = f"login_lock_user_{user.id}_{user.username.lower()}" if user else None
+
+        if cache.get(lock_key_id) or cache.get(lock_key_ip) or (lock_key_user and cache.get(lock_key_user)):
             return Response({"detail": f"Tài khoản tạm khóa {lockout_minutes} phút do nhập sai mật khẩu quá {max_attempts} lần."}, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
-        fail_key = f"login_fail_{identifier}"
-        fail_count = cache.get(fail_key, 0)
+        fail_key_id = f"login_fail_id_{norm_id}"
+        fail_key_user = f"login_fail_user_{user.id}_{user.username.lower()}" if user else None
+        fail_count = max(
+            cache.get(fail_key_id, 0),
+            cache.get(fail_key_user, 0) if fail_key_user else 0,
+        )
 
-        user = CustomUser.objects.filter(Q(username__iexact=identifier) | Q(email__iexact=identifier)).first()
         is_valid = False
         if user:
             if user.check_password(password):
@@ -206,8 +220,13 @@ class AdminLoginAPIView(APIView):
         if not user or not is_valid:
             fail_count += 1
             if fail_count >= max_attempts:
-                cache.set(lock_key, True, lock_ttl)
-                cache.delete(fail_key)
+                cache.set(lock_key_id, True, lock_ttl)
+                cache.set(lock_key_ip, True, lock_ttl)
+                cache.delete(fail_key_id)
+                if lock_key_user:
+                    cache.set(lock_key_user, True, lock_ttl)
+                if fail_key_user:
+                    cache.delete(fail_key_user)
                 if user:
                     AuditLog.objects.create(
                         user=user,
@@ -215,12 +234,16 @@ class AdminLoginAPIView(APIView):
                         description=f"Tài khoản bị khóa {lockout_minutes} phút do nhập sai mật khẩu {max_attempts} lần."
                     )
                 return Response({"detail": f"Tài khoản tạm khóa {lockout_minutes} phút do nhập sai mật khẩu quá {max_attempts} lần."}, status=status.HTTP_429_TOO_MANY_REQUESTS)
-            
-            cache.set(fail_key, fail_count, lock_ttl)
+
+            cache.set(fail_key_id, fail_count, lock_ttl)
+            if fail_key_user:
+                cache.set(fail_key_user, fail_count, lock_ttl)
             return Response({"detail": f"Sai thông tin đăng nhập. Bạn còn {max_attempts - fail_count} lần thử trước khi bị khóa."}, status=status.HTTP_401_UNAUTHORIZED)
 
         # Successful login, reset fail count
-        cache.delete(fail_key)
+        cache.delete(fail_key_id)
+        if fail_key_user:
+            cache.delete(fail_key_user)
 
         # Upgrade legacy MD5 hash to standard PBKDF2 on successful login
         if user.password.startswith('md5$'):
@@ -230,10 +253,10 @@ class AdminLoginAPIView(APIView):
         if not user.is_active:
             return Response({"detail": "Account is disabled."}, status=status.HTTP_403_FORBIDDEN)
 
-        if not (user.is_staff or user.is_superuser or user.user_type in ["admin", "academic_staff"]):
+        if not (user.is_staff or user.is_superuser or user.user_type in ["admin", "academic_staff", "giao_vu"]):
             return Response({"detail": "Forbidden: You do not have admin or academic staff access privileges."}, status=status.HTTP_403_FORBIDDEN)
 
-        if user.user_type not in ["admin", "academic_staff"] and (user.is_staff or user.is_superuser):
+        if user.user_type not in ["admin", "academic_staff", "giao_vu"] and (user.is_staff or user.is_superuser):
             user.user_type = "admin"
             user.save(update_fields=["user_type"])
 
@@ -511,9 +534,30 @@ class AdminUserManagementAPIView(APIView):
         password_strategy = data.get("password_strategy", "MSSV")
         custom_password = data.get("custom_password", "").strip()
 
-        # Check duplicate username
+        # Check duplicate username & role-specific identifier before creating user
         if CustomUser.objects.filter(username=username).exists():
             return Response({"username": ["Tên đăng nhập này đã tồn tại."]}, status=status.HTTP_400_BAD_REQUEST)
+        if user_type == "student":
+            reg_no = (data.get("registration_no") or username).strip()
+            if Student.objects.filter(registration_no=reg_no).exists():
+                return Response(
+                    {"registration_no": ["Mã sinh viên (MSSV) này đã tồn tại."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        elif user_type in ("supervisor", "committee"):
+            spv_id = (data.get("supervisor_id") or username).strip()
+            if Supervisor.objects.filter(supervisor_id=spv_id).exists():
+                return Response(
+                    {"supervisor_id": ["Mã giảng viên này đã tồn tại."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        elif user_type == "academic_staff":
+            staff_id = (data.get("staff_id") or username).strip()
+            if AcademicStaff.objects.filter(staff_id=staff_id).exists():
+                return Response(
+                    {"staff_id": ["Mã giáo vụ này đã tồn tại."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         # Determine password
         if password_strategy == "FIXED" and custom_password:
@@ -555,7 +599,7 @@ class AdminUserManagementAPIView(APIView):
 
             # Handle Student Profile
             if user_type == "student":
-                reg_no = data.get("registration_no") or username
+                reg_no = (data.get("registration_no") or username).strip()
                 class_name = data.get("class_name", "").strip()
                 program_type = data.get("program_type", "DAI_TRA")
                 course_class_id = data.get("course_class_id")
@@ -610,15 +654,22 @@ class AdminUserManagementAPIView(APIView):
             # Handle Supervisor Profile
             elif user_type == "supervisor":
                 from .utils.department_formatter import normalize_department_name
-                spv_id = data.get("supervisor_id") or username
+                spv_id = (data.get("supervisor_id") or username).strip()
                 academic_title = data.get("academic_title", "").strip()
-                department_name = normalize_department_name(data.get("department_name", "Khoa CNTT - ĐHGTVT"))
+                department_obj = None
+                if data.get("department_id"):
+                    department_obj = Department.objects.filter(id=data.get("department_id")).first()
+                department_name = normalize_department_name(
+                    department_obj.name if department_obj else data.get("department_name", "Khoa CNTT - ĐHGTVT"),
+                    department_obj.code if department_obj else "",
+                )
                 is_external = data.get("is_external", False)
 
                 spv = Supervisor.objects.create(
                     user=user,
                     supervisor_id=spv_id,
                     academic_title=academic_title,
+                    department_obj=department_obj,
                     department_name=department_name,
                     phone_number=phone_number,
                     is_external=is_external
@@ -627,15 +678,29 @@ class AdminUserManagementAPIView(APIView):
                 # Initialize Quota for active batch
                 active_batch = AcademicBatch.get_active_batch()
                 if active_batch:
-                    SupervisorQuota.objects.create(
+                    SupervisorQuota.objects.get_or_create(
                         supervisor=spv,
                         batch=active_batch,
-                        department=department_name,
-                        viet_anh_quota=data.get("viet_anh_quota", 2),
-                        general_cntt_quota=data.get("general_cntt_quota", 3),
-                        max_total_quota=data.get("max_total_quota", 5),
-                        current_assigned=0
+                        defaults={
+                            "department": department_name,
+                            "viet_anh_quota": data.get("viet_anh_quota", 2),
+                            "general_cntt_quota": data.get("general_cntt_quota", 3),
+                            "max_total_quota": data.get("max_total_quota", 5),
+                            "current_assigned": 0,
+                        },
                     )
+
+            elif user_type == "academic_staff":
+                staff_id = (data.get("staff_id") or username).strip()
+                dept_obj = None
+                if data.get("department_id"):
+                    dept_obj = Department.objects.filter(id=data.get("department_id")).first()
+                AcademicStaff.objects.create(
+                    user=user,
+                    staff_id=staff_id,
+                    phone_number=phone_number,
+                    department=dept_obj,
+                )
 
             AuditLog.objects.create(
                 user=request.user,
@@ -662,14 +727,26 @@ class AdminUserManagementAPIView(APIView):
         last_name = request.data.get("last_name")
         email = request.data.get("email")
 
+        was_admin = bool(user.is_superuser or user.is_staff or user.user_type == "admin")
+        valid_user_types = {choice[0] for choice in CustomUser.USER_TYPE_CHOICES}
+        role_demoted = False
+
         if is_active is not None:
             user.is_active = bool(is_active)
         if user_type:
+            if user_type not in valid_user_types:
+                return Response(
+                    {"detail": f"Vai trò người dùng '{user_type}' không hợp lệ."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             user.user_type = user_type
             if user_type == "admin":
                 user.is_staff = True
             elif user.id != request.user.id:
                 user.is_staff = False
+                user.is_superuser = False
+                if was_admin:
+                    role_demoted = True
         if first_name is not None:
             user.first_name = first_name.strip()
         if last_name is not None:
@@ -678,6 +755,14 @@ class AdminUserManagementAPIView(APIView):
             user.email = email.strip().lower()
 
         user.save()
+        if role_demoted or (is_active is not None and not bool(is_active)):
+            from .session_auth import UserSessionLog
+            UserSessionLog.objects.filter(user=user, is_active=True).update(
+                is_active=False,
+                revoked_at=timezone.now(),
+                revoked_by=request.user,
+                revoke_reason="Role demoted by admin" if role_demoted else "Account disabled by admin",
+            )
 
         # Update associated Student profile if any
         std = getattr(user, "student_profile", None)
@@ -796,12 +881,18 @@ class AdminImportExcelAPIView(APIView):
 class AdminDownloadTemplateAPIView(APIView):
     permission_classes = [IsAuthenticated, IsAdminUserRole]
     def get(self, request):
-        buffer = ExcelImportService.generate_student_template()
+        template_type = (request.query_params.get("type") or "student").strip().lower()
+        if template_type == "supervisor":
+            buffer = ExcelImportService.generate_supervisor_template()
+            filename = "Mau_Import_Giang_Vien_UTC.xlsx"
+        else:
+            buffer = ExcelImportService.generate_student_template()
+            filename = "Mau_Import_Sinh_Vien_UTC.xlsx"
         response = HttpResponse(
             buffer.getvalue(),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
-        response["Content-Disposition"] = 'attachment; filename="Mau_Import_Sinh_Vien_UTC.xlsx"'
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response
 
 
@@ -844,6 +935,8 @@ class AdminExportUsersExcelAPIView(APIView):
         class_id = request.query_params.get("class_id")
         batch_id = request.query_params.get("batch_id")
         supervisor_id = request.query_params.get("supervisor_id")
+        has_supervisor = request.query_params.get("has_supervisor")
+        is_active = request.query_params.get("is_active")
         search = (request.query_params.get("search") or request.query_params.get("q") or "").strip()
 
         if user_type:
@@ -864,17 +957,39 @@ class AdminExportUsersExcelAPIView(APIView):
         if program_type:
             users = users.filter(student_profile__course_class__program_type=program_type)
         if class_id:
-            users = users.filter(student_profile__course_class_id=class_id)
+            try:
+                class_id_int = int(class_id)
+            except (TypeError, ValueError):
+                return Response({"detail": "class_id không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+            users = users.filter(student_profile__course_class_id=class_id_int)
         if batch_id:
+            try:
+                batch_id_int = int(batch_id)
+            except (TypeError, ValueError):
+                return Response({"detail": "batch_id không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
             users = users.filter(
-                Q(student_profile__academic_batch_id=batch_id) |
-                Q(supervisor_profile__quotas__batch_id=batch_id)
+                Q(student_profile__academic_batch_id=batch_id_int) |
+                Q(supervisor_profile__quotas__batch_id=batch_id_int)
             ).distinct()
         if supervisor_id:
             if supervisor_id == "unassigned":
                 users = users.filter(student_profile__graduation_project__supervisor__isnull=True)
             else:
-                users = users.filter(student_profile__graduation_project__supervisor_id=supervisor_id)
+                try:
+                    sup_id_int = int(supervisor_id)
+                except (TypeError, ValueError):
+                    return Response({"detail": "supervisor_id không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+                users = users.filter(student_profile__graduation_project__supervisor_id=sup_id_int)
+        if has_supervisor is not None and has_supervisor != "":
+            if str(has_supervisor).lower() in ["true", "1"]:
+                users = users.filter(student_profile__graduation_project__supervisor__isnull=False)
+            elif str(has_supervisor).lower() in ["false", "0"]:
+                users = users.filter(student_profile__graduation_project__supervisor__isnull=True)
+        if is_active is not None and is_active != "":
+            if str(is_active).lower() in ["true", "1"]:
+                users = users.filter(is_active=True)
+            elif str(is_active).lower() in ["false", "0"]:
+                users = users.filter(is_active=False)
         if search:
             users = users.filter(
                 Q(username__icontains=search) |
@@ -1041,22 +1156,65 @@ class AdminSecurityCenterAPIView(APIView):
 class AdminAuditLogListAPIView(ListAPIView):
     permission_classes = [IsAuthenticated, IsSuperAdminOnly]
     serializer_class = AuditLogSerializer
-    queryset = AuditLog.objects.all().order_by("-created_at")
     from .paginators import FlexibleAdminPagination
     pagination_class = FlexibleAdminPagination
+
+    def get_queryset(self):
+        qs = AuditLog.objects.select_related("user").order_by("-created_at")
+        evaluation_type = (self.request.query_params.get("evaluation_type") or "").strip()
+        if evaluation_type:
+            qs = qs.filter(evaluation_type=evaluation_type)
+        action_type = (self.request.query_params.get("action_type") or "").strip()
+        if action_type:
+            qs = qs.filter(action_type=action_type)
+        group_id = (self.request.query_params.get("group") or "").strip()
+        if group_id:
+            try:
+                qs = qs.filter(supervisor_group_id=int(group_id))
+            except (TypeError, ValueError):
+                return AuditLog.objects.none()
+        user_id = (self.request.query_params.get("user") or "").strip()
+        if user_id:
+            try:
+                qs = qs.filter(user_id=int(user_id))
+            except (TypeError, ValueError):
+                return AuditLog.objects.none()
+        search = (self.request.query_params.get("search") or self.request.query_params.get("q") or "").strip()
+        if search:
+            qs = qs.filter(Q(description__icontains=search) | Q(user__username__icontains=search))
+        return qs
 
 
 class AdminAuditLogStatsAPIView(APIView):
     permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def get(self, request):
+        from django.db.models import Count
         total = AuditLog.objects.count()
         admin_actions = AuditLog.objects.filter(action_type="admin_user_update").count()
         eval_actions = AuditLog.objects.filter(action_type="evaluation_update").count()
+        by_action_type = {
+            row["action_type"]: row["count"]
+            for row in AuditLog.objects.values("action_type").annotate(count=Count("id"))
+            if row["action_type"]
+        }
+        by_evaluation_type = {
+            row["evaluation_type"]: row["count"]
+            for row in AuditLog.objects.exclude(evaluation_type__isnull=True)
+            .exclude(evaluation_type="")
+            .values("evaluation_type")
+            .annotate(count=Count("id"))
+        }
+        evaluation_logs = AuditLog.objects.exclude(evaluation_type__isnull=True).exclude(evaluation_type="").count()
         return Response({
+            "total_logs": total,
+            "evaluation_logs": evaluation_logs,
+            "action_logs": admin_actions,
+            "by_evaluation_type": by_evaluation_type,
+            "by_action_type": by_action_type,
             "total_audit_logs": total,
             "admin_actions_count": admin_actions,
-            "evaluation_actions_count": eval_actions
+            "evaluation_actions_count": eval_actions,
         }, status=status.HTTP_200_OK)
 
 
@@ -1095,16 +1253,19 @@ class AcademicBatchListCreateAPIView(ListCreateAPIView):
         ).order_by("-created_at")
 
     def list(self, request, *args, **kwargs):
+        filter_keys = set(request.query_params.keys()) - {"_t", "nocache"}
+        use_default_cache = not filter_keys
         if request.query_params.get("_t") or request.query_params.get("nocache"):
             cache.delete(BATCHES_CACHE_KEY)
-        cached_data = cache.get(BATCHES_CACHE_KEY)
-        if cached_data is not None:
-            res = Response(cached_data, status=status.HTTP_200_OK)
-            res["Cache-Control"] = "private, max-age=120"
-            return res
+        if use_default_cache:
+            cached_data = cache.get(BATCHES_CACHE_KEY)
+            if cached_data is not None:
+                res = Response(cached_data, status=status.HTTP_200_OK)
+                res["Cache-Control"] = "private, max-age=120"
+                return res
 
         response = super().list(request, *args, **kwargs)
-        if response.status_code == 200:
+        if response.status_code == 200 and use_default_cache:
             cache.set(BATCHES_CACHE_KEY, response.data, 600)
             response["Cache-Control"] = "private, max-age=120"
         return response
@@ -1166,34 +1327,43 @@ class AcademicBatchDetailAPIView(RetrieveUpdateDestroyAPIView):
         )
 
     def update(self, request, *args, **kwargs):
+        from .services.batch_progress import DB_STAGE_TO_NUMBER
+        from .services.stage_deadline_enforcement import enforce_batch_stage_deadlines
+
         requested_stage = request.data.get("current_stage")
-        if requested_stage:
-            batch_for_deadline = self.get_object()
-            from .services.batch_progress import DB_STAGE_TO_NUMBER
-            from .services.stage_deadline_enforcement import enforce_batch_stage_deadlines
-            old_stage_num = DB_STAGE_TO_NUMBER.get(batch_for_deadline.current_stage, 1)
-            new_stage_num = DB_STAGE_TO_NUMBER.get(requested_stage, old_stage_num)
-            if (
-                new_stage_num > old_stage_num
-                and not batch_for_deadline.is_closed
-                and batch_for_deadline.current_stage != "COMPLETED"
-            ):
+        with transaction.atomic():
+            batch = AcademicBatch.objects.select_for_update().filter(pk=kwargs.get("pk")).first()
+            if not batch:
+                return Response({"detail": "Không tìm thấy đợt đồ án."}, status=status.HTTP_404_NOT_FOUND)
+            if batch.is_closed or batch.current_stage == "COMPLETED":
+                return Response(
+                    {"detail": "Đợt đồ án đã đóng sổ. Vui lòng mở lại đợt trước khi chỉnh sửa."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if requested_stage == "COMPLETED":
+                return Response(
+                    {"detail": "Không thể chuyển sang COMPLETED qua PATCH; vui lòng dùng API kết thúc đợt (/close/)."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            old_stage_num = DB_STAGE_TO_NUMBER.get(batch.current_stage, 1)
+            new_stage_num = DB_STAGE_TO_NUMBER.get(requested_stage, old_stage_num) if requested_stage else old_stage_num
+
+            if requested_stage and new_stage_num > old_stage_num:
                 enforce_batch_stage_deadlines(
-                    batch_for_deadline,
+                    batch,
                     actor_user=request.user,
                     max_stage=new_stage_num - 1,
                 )
 
-        if requested_stage == "PHASE_4_ELIGIBILITY":
-            batch = self.get_object()
-            from .services.batch_progress import DB_STAGE_TO_NUMBER
-            if DB_STAGE_TO_NUMBER.get(batch.current_stage, 1) < 4:
+            if requested_stage and new_stage_num >= 4 and old_stage_num < 4:
                 active_projects = list(
-                    GraduationProject.objects.filter(batch=batch)
+                    GraduationProject.objects.filter(batch=batch, student__isnull=False)
                     .exclude(status__in=["DEFERRED", "DISQUALIFIED", "PASSED", "FAILED"])
                     .select_related("student")
                 )
                 if not active_projects:
+                    transaction.set_rollback(True)
                     return Response(
                         {"detail": "Đợt chưa có đồ án nào để chuyển sang GĐ4 (Xét điều kiện)."},
                         status=status.HTTP_409_CONFLICT,
@@ -1202,6 +1372,7 @@ class AcademicBatchDetailAPIView(RetrieveUpdateDestroyAPIView):
                 if missing:
                     sample = ", ".join(p.student.registration_no for p in missing[:10] if p.student_id)
                     suffix = f" ({sample})" if sample else ""
+                    transaction.set_rollback(True)
                     return Response(
                         {
                             "detail": f"Chưa thể mở GĐ4: còn {len(missing)} đồ án chưa được Khoa phê duyệt đề tài{suffix}.",
@@ -1210,58 +1381,61 @@ class AcademicBatchDetailAPIView(RetrieveUpdateDestroyAPIView):
                         status=status.HTTP_409_CONFLICT,
                     )
 
-        if requested_stage == "PHASE_5_IN_PROGRESS":
-            batch = self.get_object()
-            if getattr(batch, "supplementary_open", False):
-                return Response(
-                    {"detail": "Đợt đồ án đang mở đăng ký bổ sung. Vui lòng chốt đăng ký bổ sung trước khi chuyển sang GĐ5."},
-                    status=status.HTTP_409_CONFLICT,
+            if requested_stage and new_stage_num >= 5 and old_stage_num < 5:
+                if getattr(batch, "supplementary_open", False):
+                    transaction.set_rollback(True)
+                    return Response(
+                        {"detail": "Đợt đồ án đang mở đăng ký bổ sung. Vui lòng chốt đăng ký bổ sung trước khi chuyển sang GĐ5."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                active_projects = list(
+                    GraduationProject.objects.filter(batch=batch, student__isnull=False)
+                    .exclude(status__in=["DEFERRED", "DISQUALIFIED", "PASSED", "FAILED"])
+                    .select_related("student")
                 )
-            active_projects = list(
-                GraduationProject.objects.filter(batch=batch)
-                .exclude(status__in=["DEFERRED", "DISQUALIFIED", "PASSED", "FAILED"])
-                .select_related("student")
-            )
-            approved_project_ids = set(
-                SubmissionVersion.objects.filter(
-                    project__batch=batch,
-                    kind="REPORT",
-                    supervisor_review_status="APPROVED",
-                ).values_list("project_id", flat=True)
-            )
-            missing = [project for project in active_projects if project.id not in approved_project_ids]
-            if not active_projects:
-                return Response(
-                    {"detail": "Đợt chưa có đồ án để chuyển sang GĐ5."},
-                    status=status.HTTP_409_CONFLICT,
+                approved_project_ids = set(
+                    SubmissionVersion.objects.filter(
+                        project__batch=batch,
+                        project__student__isnull=False,
+                        kind="REPORT",
+                        supervisor_review_status="APPROVED",
+                    ).values_list("project_id", flat=True)
                 )
-            if missing:
-                sample = ", ".join(
-                    project.student.registration_no for project in missing[:10] if project.student_id
+                missing = [project for project in active_projects if project.id not in approved_project_ids]
+                if not active_projects:
+                    transaction.set_rollback(True)
+                    return Response(
+                        {"detail": "Đợt chưa có đồ án để chuyển sang GĐ5."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                if missing:
+                    sample = ", ".join(
+                        project.student.registration_no for project in missing[:10] if project.student_id
+                    )
+                    suffix = f" ({sample})" if sample else ""
+                    transaction.set_rollback(True)
+                    return Response(
+                        {
+                            "detail": (
+                                f"Chưa thể mở GĐ5: còn {len(missing)} đồ án chưa có bản nháp được GVHD duyệt"
+                                f"{suffix}."
+                            ),
+                            "missing_approved_drafts": len(missing),
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+
+            response = super().update(request, *args, **kwargs)
+            try:
+                batch_obj = AcademicBatch.objects.get(pk=batch.pk)
+                AuditLog.objects.create(
+                    user=request.user,
+                    action_type="group_status_change",
+                    description=f"Khoa cập nhật thông tin Đợt đồ án {batch_obj.batch_code}.",
                 )
-                suffix = f" ({sample})" if sample else ""
-                return Response(
-                    {
-                        "detail": (
-                            f"Chưa thể mở GĐ5: còn {len(missing)} đồ án chưa có bản nháp được GVHD duyệt"
-                            f"{suffix}."
-                        ),
-                        "missing_approved_drafts": len(missing),
-                    },
-                    status=status.HTTP_409_CONFLICT,
-                )
-        response = super().update(request, *args, **kwargs)
-        try:
-            batch_obj = self.get_object()
-            AuditLog.objects.create(
-                user=request.user,
-                action_type="group_status_change",
-                description=f"Khoa cập nhật thông tin Đợt đồ án {batch_obj.batch_code}.",
-            )
-        except Exception:
-            pass
-        cache.delete(BATCHES_CACHE_KEY)
-        invalidate_user_summary_cache()
+            except Exception:
+                pass
+            transaction.on_commit(lambda: (cache.delete(BATCHES_CACHE_KEY), invalidate_user_summary_cache()))
         return response
 
     def destroy(self, request, *args, **kwargs):
@@ -1652,6 +1826,8 @@ class ManualSupervisorAllocationAPIView(APIView):
 
         if not batch:
             return Response({"detail": "Sinh viên chưa thuộc đợt đào tạo nào."}, status=status.HTTP_400_BAD_REQUEST)
+        if batch.is_closed or batch.current_stage == "COMPLETED":
+            return Response({"detail": f"Đợt đồ án {batch.batch_code} đã đóng, không thể điều chỉnh phân công GVHD."}, status=status.HTTP_409_CONFLICT)
 
         # Validate ENGINEER doctoral requirement
         is_engineer = (student.education_program == "ENGINEER") or (batch.program_type == "ENGINEER")
@@ -1674,10 +1850,16 @@ class ManualSupervisorAllocationAPIView(APIView):
             and old_batch.id == batch.id
         )
 
-        # Validate target supervisor quota (unless reassigning same supervisor)
+        # Validate target supervisor quota (unless reassigning same supervisor; chỉ tính SV thực, loại trừ DISQUALIFIED/DEFERRED)
         quota = SupervisorQuota.objects.filter(supervisor=supervisor, batch=batch).first()
         if quota and not is_same_supervisor:
-            actual_assigned = GraduationProject.objects.filter(batch=batch, supervisor=supervisor).count()
+            actual_assigned = (
+                GraduationProject.objects.filter(
+                    batch=batch, supervisor=supervisor, student__isnull=False
+                )
+                .exclude(status__in=["DISQUALIFIED", "DEFERRED"])
+                .count()
+            )
             max_q = quota.max_total_quota or 0
             if actual_assigned >= max_q:
                 sup_name = supervisor.user.get_full_name() or supervisor.user.username
@@ -1692,9 +1874,17 @@ class ManualSupervisorAllocationAPIView(APIView):
         # Preserve project status if already beyond ALLOCATED
         preserved_statuses = {
             "TOPIC_APPROVED",
+            "OUTLINE_APPROVED",
             "IN_PROGRESS",
             "DEFENSE_READY",
+            "WAITING",
+            "DEFENDING",
+            "DEFENDED",
             "DEFENSE_COMPLETED",
+            "PASSED",
+            "FAILED",
+            "DEFERRED",
+            "DISQUALIFIED",
             "COMPLETED",
         }
         next_status = (
@@ -1716,7 +1906,13 @@ class ManualSupervisorAllocationAPIView(APIView):
 
             # Update quota count for new supervisor
             if quota:
-                quota.current_assigned = GraduationProject.objects.filter(batch=batch, supervisor=supervisor).count()
+                quota.current_assigned = (
+                    GraduationProject.objects.filter(
+                        batch=batch, supervisor=supervisor, student__isnull=False
+                    )
+                    .exclude(status__in=["DISQUALIFIED", "DEFERRED"])
+                    .count()
+                )
                 quota.save(update_fields=["current_assigned"])
 
             # Decrement / refresh quota count for previous supervisor when changing supervisor
@@ -1724,9 +1920,13 @@ class ManualSupervisorAllocationAPIView(APIView):
                 prev_batch = old_batch or batch
                 old_quota = SupervisorQuota.objects.filter(supervisor=old_supervisor, batch=prev_batch).first()
                 if old_quota:
-                    old_quota.current_assigned = GraduationProject.objects.filter(
-                        batch=prev_batch, supervisor=old_supervisor
-                    ).count()
+                    old_quota.current_assigned = (
+                        GraduationProject.objects.filter(
+                            batch=prev_batch, supervisor=old_supervisor, student__isnull=False
+                        )
+                        .exclude(status__in=["DISQUALIFIED", "DEFERRED"])
+                        .count()
+                    )
                     old_quota.save(update_fields=["current_assigned"])
 
         AuditLog.objects.create(
@@ -1872,8 +2072,19 @@ class DefenseCouncilDetailAPIView(APIView):
                 return Response({"detail": err_msg, "error": err_msg}, status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
+            council = DefenseCouncil.objects.select_for_update().select_related("batch").get(pk=council.pk)
+            if council.is_finalized:
+                msg = f"{council.council_name} đã chốt điểm nên không thể chỉnh sửa."
+                return Response({"detail": msg, "error": msg}, status=status.HTTP_400_BAD_REQUEST)
+            if council.batch and council.batch.is_closed:
+                msg = f"Đợt đồ án {council.batch.batch_code} đã đóng, không thể chỉnh sửa Hội đồng."
+                return Response({"detail": msg, "error": msg}, status=status.HTTP_409_CONFLICT)
+
             if "council_number" in data and data.get("council_number"):
-                council.council_number = int(data.get("council_number"))
+                try:
+                    council.council_number = int(data.get("council_number"))
+                except (TypeError, ValueError):
+                    return Response({"detail": "council_number không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
             if "council_name" in data and data.get("council_name"):
                 council.council_name = str(data.get("council_name")).strip()
             if "defense_room" in data:
@@ -1885,13 +2096,41 @@ class DefenseCouncilDetailAPIView(APIView):
             council.save()
 
             if members_data is not None:
-                council.members.all().delete()
-                for m in members_data:
-                    user_id = m.get("user_id")
+                valid_members = [m for m in members_data if m.get("user_id")]
+                existing_members = {m.user_id: m for m in council.members.all() if m.user_id}
+                try:
+                    new_user_ids = {int(m.get("user_id")) for m in valid_members}
+                except (TypeError, ValueError):
+                    transaction.set_rollback(True)
+                    return Response({"detail": "user_id thành viên không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+
+                removed_members = [m for uid, m in existing_members.items() if uid not in new_user_ids]
+                if removed_members:
+                    removed_ids = [m.id for m in removed_members]
+                    if (
+                        CouncilLiveScore.objects.filter(council=council, member_id__in=removed_ids).exists()
+                        or DefenseMinutesSignature.objects.filter(council=council, member_id__in=removed_ids).exists()
+                    ):
+                        transaction.set_rollback(True)
+                        err_msg = "Không thể loại bỏ thành viên đã chấm điểm hoặc ký biên bản trong Hội đồng này."
+                        return Response(
+                            {"detail": err_msg, "error": err_msg},
+                            status=status.HTTP_409_CONFLICT,
+                        )
+                    CouncilMember.objects.filter(id__in=removed_ids).delete()
+
+                for m in valid_members:
+                    uid = int(m.get("user_id"))
                     role = m.get("role", "MEMBER")
                     ext = m.get("external_institution", "")
-                    if user_id:
-                        u = CustomUser.objects.filter(id=user_id).first()
+                    if uid in existing_members:
+                        cm = existing_members[uid]
+                        if cm.role != role or (cm.external_institution or "") != (ext or ""):
+                            cm.role = role
+                            cm.external_institution = ext
+                            cm.save(update_fields=["role", "external_institution"])
+                    else:
+                        u = CustomUser.objects.filter(id=uid).first()
                         if u:
                             sup = getattr(u, "admin_supervisor_profile", None) or getattr(u, "supervisor_profile", None)
                             CouncilMember.objects.create(
@@ -1910,10 +2149,20 @@ class DefenseCouncilDetailAPIView(APIView):
         return Response(DefenseCouncilSerializer(council).data, status=status.HTTP_200_OK)
 
     def delete(self, request, pk):
-        council = get_object_or_404(DefenseCouncil, pk=pk)
+        council = get_object_or_404(DefenseCouncil.objects.select_related("batch"), pk=pk)
         if council.is_finalized:
             msg = f"{council.council_name} đã chốt điểm nên không thể xóa."
             return Response({"detail": msg, "error": msg}, status=status.HTTP_400_BAD_REQUEST)
+        if council.batch and council.batch.is_closed:
+            msg = f"Đợt đồ án {council.batch.batch_code} đã đóng, không thể xóa Hội đồng."
+            return Response({"detail": msg, "error": msg}, status=status.HTTP_409_CONFLICT)
+        if (
+            CouncilLiveScore.objects.filter(council=council).exists()
+            or DefenseMinutesSignature.objects.filter(council=council).exists()
+            or council.projects.filter(status__in=["DEFENDING", "DEFENDED", "PASSED", "FAILED"]).exists()
+        ):
+            msg = f"Không thể xóa {council.council_name} vì đã có điểm chấm, chữ ký biên bản hoặc sinh viên đang/đã bảo vệ."
+            return Response({"detail": msg, "error": msg}, status=status.HTTP_409_CONFLICT)
 
         cname = council.council_name
         with transaction.atomic():
@@ -1940,6 +2189,9 @@ class LockCouncilAllocationAPIView(APIView):
     permission_classes = [IsAuthenticated, IsAdminUserRole]
 
     def post(self, request):
+        from .services.batch_progress import DB_STAGE_TO_NUMBER
+        from .services.stage_deadline_enforcement import enforce_batch_stage_deadlines
+
         batch_id = request.data.get("batch_id")
         lock = request.data.get("lock", True)
         if isinstance(lock, str):
@@ -1954,6 +2206,12 @@ class LockCouncilAllocationAPIView(APIView):
             if batch.current_stage == "COMPLETED" or batch.is_closed:
                 msg = "Đợt đồ án đã kết thúc nên không thể mở khóa phân chia Hội đồng."
                 return Response({"detail": msg, "error": msg}, status=status.HTTP_400_BAD_REQUEST)
+            if DB_STAGE_TO_NUMBER.get(batch.current_stage, 1) < 6:
+                msg = "Đợt đồ án chưa ở Giai đoạn 6 (chưa chốt phân chia Hội đồng)."
+                return Response({"detail": msg, "error": msg}, status=status.HTTP_400_BAD_REQUEST)
+            if DefenseCouncil.objects.filter(batch=batch, is_finalized=True).exists():
+                msg = "Đã có Hội đồng chốt điểm trong đợt, không thể mở khóa phân chia Hội đồng."
+                return Response({"detail": msg, "error": msg}, status=status.HTTP_409_CONFLICT)
             batch.current_stage = "PHASE_5_IN_PROGRESS"
             batch.save(update_fields=["current_stage"])
             return Response(
@@ -1965,6 +2223,10 @@ class LockCouncilAllocationAPIView(APIView):
                 },
                 status=status.HTTP_200_OK,
             )
+
+        if batch.current_stage == "COMPLETED" or batch.is_closed:
+            msg = "Đợt đồ án đã kết thúc nên không thể chốt phân chia Hội đồng."
+            return Response({"detail": msg, "error": msg}, status=status.HTTP_409_CONFLICT)
 
         councils = list(DefenseCouncil.objects.filter(batch=batch).prefetch_related("members"))
         if not councils:
@@ -1980,41 +2242,62 @@ class LockCouncilAllocationAPIView(APIView):
                 )
                 return Response({"detail": msg, "error": msg}, status=status.HTTP_400_BAD_REQUEST)
 
-        from .services.stage_deadline_enforcement import enforce_batch_stage_deadlines
-        if not batch.is_closed and batch.current_stage != "COMPLETED":
-            enforce_batch_stage_deadlines(batch, actor_user=request.user, max_stage=5)
-
-        eligible_q = (
-            Q(is_eligible_for_defense=True)
-            | Q(supervisor_defense_confirmed=True)
-            | Q(status__in=["DEFENSE_READY", "DEFENDING", "PASSED", "FAILED"])
-        )
-        eligible_projects = list(
-            GraduationProject.objects.filter(batch=batch, student__isnull=False)
-            .filter(eligible_q)
-            .exclude(final_academic_eligibility="INELIGIBLE")
-            .exclude(deferral_status="APPROVED")
-            .exclude(status__in=["DEFERRED", "DISQUALIFIED"])
-            .select_related("student__user", "council")
-        )
-        if not eligible_projects:
-            msg = "Chưa có sinh viên nào đủ điều kiện bảo vệ được phân vào Hội đồng."
-            return Response({"detail": msg, "error": msg}, status=status.HTTP_400_BAD_REQUEST)
-
-        unassigned = [
-            f"{p.student.user.get_full_name()} ({p.student.registration_no})"
-            for p in eligible_projects
-            if not p.council_id or not p.reviewer_id
-        ]
-        if unassigned:
-            sample = ", ".join(unassigned[:5])
-            msg = (
-                f"Còn {len(unassigned)} sinh viên đủ điều kiện bảo vệ chưa được gán đủ Hội đồng hoặc Giảng viên phản biện "
-                f"({sample}). Vui lòng điều chỉnh thủ công hoặc chạy tự động gán trước khi chốt."
-            )
-            return Response({"detail": msg, "error": msg, "unassigned_students": unassigned}, status=status.HTTP_400_BAD_REQUEST)
-
         with transaction.atomic():
+            if not batch.is_closed and batch.current_stage != "COMPLETED":
+                enforce_batch_stage_deadlines(batch, actor_user=request.user, max_stage=5)
+
+            eligible_q = (
+                Q(is_eligible_for_defense=True)
+                | Q(supervisor_defense_confirmed=True)
+                | Q(status__in=["DEFENSE_READY", "WAITING", "DEFENDING", "DEFENDED", "PASSED", "FAILED"])
+            )
+            eligible_projects = list(
+                GraduationProject.objects.select_for_update().filter(batch=batch, student__isnull=False)
+                .filter(eligible_q)
+                .exclude(final_academic_eligibility="INELIGIBLE")
+                .exclude(deferral_status="APPROVED")
+                .exclude(status__in=["DEFERRED", "DISQUALIFIED"])
+                .select_related("student__user", "supervisor__user", "council")
+            )
+            if not eligible_projects:
+                transaction.set_rollback(True)
+                msg = "Chưa có sinh viên nào đủ điều kiện bảo vệ được phân vào Hội đồng."
+                return Response({"detail": msg, "error": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+            unassigned = [
+                f"{p.student.user.get_full_name()} ({p.student.registration_no})"
+                for p in eligible_projects
+                if not p.council_id or not p.reviewer_id
+            ]
+            if unassigned:
+                transaction.set_rollback(True)
+                sample = ", ".join(unassigned[:5])
+                msg = (
+                    f"Còn {len(unassigned)} sinh viên đủ điều kiện bảo vệ chưa được gán đủ Hội đồng hoặc Giảng viên phản biện "
+                    f"({sample}). Vui lòng điều chỉnh thủ công hoặc chạy tự động gán trước khi chốt."
+                )
+                return Response({"detail": msg, "error": msg, "unassigned_students": unassigned}, status=status.HTTP_400_BAD_REQUEST)
+
+            council_sup_map = {
+                c.id: (
+                    {m.supervisor_id for m in c.members.all() if m.supervisor_id},
+                    {m.user_id for m in c.members.all() if m.user_id},
+                )
+                for c in councils
+            }
+            for p in eligible_projects:
+                reg_no = p.student.registration_no if p.student_id else f"#{p.id}"
+                if p.supervisor_id and p.reviewer_id and p.supervisor_id == p.reviewer_id:
+                    transaction.set_rollback(True)
+                    msg = f"Xung đột lợi ích (COI): Giảng viên phản biện của SV {reg_no} trùng với GVHD."
+                    return Response({"detail": msg, "error": msg}, status=status.HTTP_400_BAD_REQUEST)
+                c_sups, c_uids = council_sup_map.get(p.council_id, (set(), set()))
+                sup_uid = p.supervisor.user_id if p.supervisor_id and p.supervisor else None
+                if (p.supervisor_id and p.supervisor_id in c_sups) or (sup_uid and sup_uid in c_uids):
+                    transaction.set_rollback(True)
+                    msg = f"Xung đột lợi ích (COI): GVHD của SV {reg_no} đang ngồi trong chính Hội đồng {p.council.council_name}."
+                    return Response({"detail": msg, "error": msg}, status=status.HTTP_400_BAD_REQUEST)
+
             if batch.current_stage != "COMPLETED":
                 batch.current_stage = "PHASE_6_DEFENSE"
                 batch.save(update_fields=["current_stage"])
@@ -2024,7 +2307,7 @@ class LockCouncilAllocationAPIView(APIView):
                 if not p.is_eligible_for_defense:
                     p.is_eligible_for_defense = True
                     updates.append("is_eligible_for_defense")
-                if p.status not in ("DEFENSE_READY", "DEFENDING", "PASSED", "FAILED"):
+                if p.status not in ("DEFENSE_READY", "WAITING", "DEFENDING", "DEFENDED", "PASSED", "FAILED"):
                     p.status = "DEFENSE_READY"
                     updates.append("status")
                 if updates:
@@ -2452,15 +2735,23 @@ class OutlineGroupListCreateAPIView(APIView):
     def post(self, request):
         data = request.data
         batch_id = data.get("batch_id")
-        name = data.get("name")
-        department = data.get("department")
+        name = str(data.get("name") or "").strip()
+        department = str(data.get("department") or "").strip()
         members = data.get("members", [])
 
-        if not batch_id or not name:
-            return Response({"error": "batch_id and name are required"}, status=status.HTTP_400_BAD_REQUEST)
+        if not batch_id or not name or not department:
+            return Response(
+                {"error": "batch_id, name và department là bắt buộc."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         from app.models import OutlineReviewGroup, AcademicBatch
         batch = get_object_or_404(AcademicBatch, id=batch_id)
+        if batch.is_closed:
+            return Response(
+                {"detail": f"Đợt đồ án {batch.batch_code} đã đóng, không thể tạo tổ duyệt đề cương."},
+                status=status.HTTP_409_CONFLICT,
+            )
         group = OutlineReviewGroup.objects.create(batch=batch, name=name, department=department)
         
         if members:
@@ -2584,39 +2875,73 @@ class OutlineReviewDetailAPIView(APIView):
         from app.serializers import OutlineReviewSerializer
         from django.utils import timezone
 
-        review = get_object_or_404(OutlineReview, pk=pk)
-        data = request.data
+        with transaction.atomic():
+            review = get_object_or_404(
+                OutlineReview.objects.select_for_update().select_related("project__batch"),
+                pk=pk,
+            )
+            project = GraduationProject.objects.select_for_update().select_related("batch").get(pk=review.project_id)
+            if project.batch and project.batch.is_closed:
+                return Response(
+                    {"detail": f"Đợt {project.batch.batch_code} đã đóng, không thể thay đổi xét duyệt đề cương."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            protected_statuses = (
+                "IN_PROGRESS", "DEFENSE_READY", "WAITING",
+                "DEFENDING", "DEFENDED", "PASSED", "FAILED", "DEFERRED", "DISQUALIFIED",
+            )
+            if project.status in protected_statuses:
+                return Response(
+                    {"detail": f"Đồ án đang ở trạng thái {project.status}, không thể sửa kết quả duyệt đề cương."},
+                    status=status.HTTP_409_CONFLICT,
+                )
 
-        if "verdict" in data:
-            review.verdict = data["verdict"]
-            review.reviewed_at = timezone.now()
-            # Sync project status
-            project = review.project
-            if review.verdict == "APPROVED":
-                project.status = "OUTLINE_APPROVED"
-                project.topic_review_status = "APPROVED"
-            elif review.verdict == "REVISION_REQUIRED":
-                project.status = "OUTLINE_REVISION"
-                project.topic_review_status = "REVISION_REQUIRED"
-            elif review.verdict == "REJECTED":
-                project.status = "FAILED"
-                project.topic_review_status = "REJECTED"
-            elif review.verdict == "PENDING":
-                project.status = "OUTLINE_PENDING"
-                project.topic_review_status = "DRAFT"
-            project.save()
+            data = request.data
 
-        if "comments" in data:
-            review.comments = data["comments"]
+            if "verdict" in data:
+                verdict = str(data["verdict"] or "").strip().upper()
+                valid_verdicts = ("PENDING", "APPROVED", "REVISION_REQUIRED", "REJECTED")
+                if verdict not in valid_verdicts:
+                    return Response(
+                        {"detail": f"verdict không hợp lệ. Chỉ chấp nhận: {', '.join(valid_verdicts)}."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if verdict == "APPROVED" and project.student_id and project.topic_review_status not in ("GV_CONFIRMED", "APPROVED"):
+                    return Response(
+                        {
+                            "detail": "GVHD chưa xác nhận đề tài (GV_CONFIRMED), Khoa chưa thể phê duyệt đề cương.",
+                            "error": "gv_confirmation_required",
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                review.verdict = verdict
+                review.reviewed_at = timezone.now()
+                # Sync project status
+                if review.verdict == "APPROVED":
+                    project.status = "OUTLINE_APPROVED"
+                    project.topic_review_status = "APPROVED"
+                elif review.verdict == "REVISION_REQUIRED":
+                    project.status = "OUTLINE_REVISION"
+                    project.topic_review_status = "REVISION_REQUIRED"
+                elif review.verdict == "REJECTED":
+                    project.status = "FAILED"
+                    project.topic_review_status = "REJECTED"
+                elif review.verdict == "PENDING":
+                    project.status = "OUTLINE_PENDING"
+                    project.topic_review_status = "DRAFT"
+                project.save()
 
-        if "review_group_id" in data:
-            review.review_group_id = data["review_group_id"] or None
+            if "comments" in data:
+                review.comments = str(data["comments"] or "")
 
-        if "reviewer_id" in data:
-            review.reviewer_id = data["reviewer_id"] or None
+            if "review_group_id" in data:
+                review.review_group_id = data["review_group_id"] or None
 
-        review.save()
-        return Response(OutlineReviewSerializer(review).data, status=status.HTTP_200_OK)
+            if "reviewer_id" in data:
+                review.reviewer_id = data["reviewer_id"] or None
+
+            review.save()
+        return Response(OutlineReviewSerializer(review, context={"request": request}).data, status=status.HTTP_200_OK)
 
 
 class OutlineReviewAssignAPIView(APIView):
@@ -2654,8 +2979,25 @@ class OutlineReviewAssignAPIView(APIView):
             }, status=status.HTTP_200_OK)
 
         elif action == "bulk_approve":
-            project_ids = request.data.get("project_ids", [])
-            query = OutlineReview.objects.all()
+            project_ids = request.data.get("project_ids") or []
+            if not project_ids and not batch_id:
+                return Response(
+                    {"detail": "Vui lòng truyền batch_id hoặc danh sách project_ids để duyệt hàng loạt."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            protected_statuses = (
+                "IN_PROGRESS", "DEFENSE_READY", "WAITING",
+                "DEFENDING", "DEFENDED", "PASSED", "FAILED", "DEFERRED", "DISQUALIFIED",
+            )
+            query = (
+                OutlineReview.objects.select_related("project__batch")
+                .filter(
+                    project__student__isnull=False,
+                    project__batch__is_closed=False,
+                    project__topic_review_status="GV_CONFIRMED",
+                )
+                .exclude(project__status__in=protected_statuses)
+            )
             if project_ids:
                 query = query.filter(project_id__in=project_ids)
             elif batch_id:
@@ -2663,16 +3005,17 @@ class OutlineReviewAssignAPIView(APIView):
 
             updated = 0
             now = timezone.now()
-            for r in query:
-                r.verdict = "APPROVED"
-                r.reviewed_at = now
-                if not r.comments:
-                    r.comments = "Khoa phê duyệt đề cương chi tiết đạt yêu cầu."
-                r.save()
-                r.project.status = "OUTLINE_APPROVED"
-                r.project.topic_review_status = "APPROVED"
-                r.project.save()
-                updated += 1
+            with transaction.atomic():
+                for r in query.select_for_update():
+                    r.verdict = "APPROVED"
+                    r.reviewed_at = now
+                    if not r.comments:
+                        r.comments = "Khoa phê duyệt đề cương chi tiết đạt yêu cầu."
+                    r.save()
+                    r.project.status = "OUTLINE_APPROVED"
+                    r.project.topic_review_status = "APPROVED"
+                    r.project.save()
+                    updated += 1
 
             return Response({
                 "success": True,
@@ -2756,22 +3099,29 @@ class SupervisorProfileUpdateAPIView(APIView):
     def patch(self, request, pk):
         supervisor = get_object_or_404(Supervisor, pk=pk)
         academic_title = request.data.get("academic_title")
-        department_id = request.data.get("department_id")
         rank_multiplier = request.data.get("academic_rank_multiplier")
         research_interest = request.data.get("research_interest")
         topic_area_ids = request.data.get("topic_area_ids")
 
         if academic_title is not None:
             supervisor.academic_title = academic_title
-        if department_id is not None:
-            supervisor.department_obj = Department.objects.filter(id=department_id).first()
-            if supervisor.department_obj:
-                from .utils.department_formatter import normalize_department_name
-                supervisor.department_name = normalize_department_name(supervisor.department_obj.name, supervisor.department_obj.code)
+        if "phone_number" in request.data:
+            supervisor.phone_number = str(request.data.get("phone_number") or "").strip()
+        if "department_id" in request.data:
+            department_id = request.data.get("department_id")
+            if department_id in (None, "", 0, "0"):
+                supervisor.department_obj = None
+            else:
+                supervisor.department_obj = Department.objects.filter(id=department_id).first()
+                if supervisor.department_obj:
+                    from .utils.department_formatter import normalize_department_name
+                    supervisor.department_name = normalize_department_name(
+                        supervisor.department_obj.name, supervisor.department_obj.code
+                    )
         if rank_multiplier is not None:
             try:
                 supervisor.academic_rank_multiplier = float(rank_multiplier)
-            except:
+            except (TypeError, ValueError):
                 pass
         if research_interest is not None:
             supervisor.research_interest = research_interest
@@ -2790,8 +3140,9 @@ class SupervisorProfileUpdateAPIView(APIView):
                     supervisor=supervisor,
                     topic_area=topic,
                 )
-            supervisor.research_interest = ", ".join(t.name for t in valid_topics)
-            supervisor.save(update_fields=["research_interest"])
+            if "research_interest" not in request.data and not (supervisor.research_interest or "").strip():
+                supervisor.research_interest = ", ".join(t.name for t in valid_topics)
+                supervisor.save(update_fields=["research_interest"])
 
             # Xóa cache danh sách giảng viên phía client (bảng lọc theo chuyên ngành)
             try:
@@ -2855,46 +3206,65 @@ class TopicApprovalAPIView(APIView):
     permission_classes = [IsAuthenticated, IsAdminUserRole]
 
     def patch(self, request, pk):
-        project = get_object_or_404(GraduationProject, pk=pk)
-        decision = request.data.get("decision")  # "APPROVE" hoặc "REQUEST_REVISION"
-        notes = request.data.get("notes", "")
+        from .models import OutlineReview
 
-        student_label = project.student.registration_no if (project.student and hasattr(project.student, 'registration_no')) else f"Đề tài mở #{project.id}"
+        with transaction.atomic():
+            project = get_object_or_404(
+                GraduationProject.objects.select_for_update().select_related("batch", "student"),
+                pk=pk,
+            )
+            if project.batch and project.batch.is_closed:
+                return Response(
+                    {"detail": f"Đợt đồ án {project.batch.batch_code} đã đóng, không thể thay đổi duyệt đề tài."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            protected_statuses = (
+                "IN_PROGRESS", "DEFENSE_READY", "WAITING",
+                "DEFENDING", "DEFENDED", "PASSED", "FAILED", "DEFERRED", "DISQUALIFIED",
+            )
+            if project.status in protected_statuses:
+                return Response(
+                    {"detail": f"Đồ án đang ở trạng thái {project.status}, không thể thay đổi kết quả duyệt đề tài."},
+                    status=status.HTTP_409_CONFLICT,
+                )
 
-        if decision == "APPROVE":
-            # Đề tài của sinh viên phải được GVHD duyệt và gửi lên Khoa (GV_CONFIRMED)
-            # trước khi Khoa phê duyệt. Đề tài mở (chưa có SV) do GV đề xuất thì bỏ qua.
-            if project.student_id and project.topic_review_status != "GV_CONFIRMED":
-                msg = "GVHD chưa duyệt và gửi đề tài này lên Khoa nên Khoa chưa thể phê duyệt."
-                return Response({"detail": msg, "error": msg}, status=status.HTTP_409_CONFLICT)
-            project.topic_review_status = "APPROVED"
-            project.status = "OUTLINE_APPROVED"
-            if notes:
+            decision = str(request.data.get("decision") or "").strip().upper()  # "APPROVE" hoặc "REQUEST_REVISION"
+            notes = str(request.data.get("notes") or "").strip()
+
+            student_label = project.student.registration_no if (project.student and hasattr(project.student, 'registration_no')) else f"Đề tài mở #{project.id}"
+
+            if decision == "APPROVE":
+                # Đề tài của sinh viên phải được GVHD duyệt và gửi lên Khoa (GV_CONFIRMED)
+                # trước khi Khoa phê duyệt. Đề tài mở (chưa có SV) do GV đề xuất thì bỏ qua.
+                if project.student_id and project.topic_review_status != "GV_CONFIRMED":
+                    msg = "GVHD chưa duyệt và gửi đề tài này lên Khoa nên Khoa chưa thể phê duyệt."
+                    return Response({"detail": msg, "error": msg}, status=status.HTTP_409_CONFLICT)
+                project.topic_review_status = "APPROVED"
+                project.status = "OUTLINE_APPROVED"
+                project.topic_revision_notes = notes or ""
+                project.save()
+
+                AuditLog.objects.create(
+                    user=request.user,
+                    action_type="document_status_change",
+                    description=f"Khoa phê duyệt đề tài cho {student_label} ({project.topic_title_vi})."
+                )
+                return Response({"message": "Phê duyệt đề tài thành công.", "status": "APPROVED"}, status=status.HTTP_200_OK)
+
+            elif decision in ["REQUEST_REVISION", "REJECT"]:
+                project.topic_review_status = "REVISION_REQUIRED"
+                project.status = "OUTLINE_REVISION"
                 project.topic_revision_notes = notes
-            else:
-                project.topic_revision_notes = ""
-            project.save()
+                project.save()
+                OutlineReview.objects.filter(project=project).update(verdict="PENDING")
 
-            AuditLog.objects.create(
-                user=request.user,
-                action_type="document_status_change",
-                description=f"Khoa phê duyệt đề tài cho {student_label} ({project.topic_title_vi})."
-            )
-            return Response({"message": "Phê duyệt đề tài thành công.", "status": "APPROVED"}, status=status.HTTP_200_OK)
-
-        elif decision in ["REQUEST_REVISION", "REJECT"]:
-            project.topic_review_status = "REVISION_REQUIRED"
-            project.status = "OUTLINE_REVISION"
-            project.topic_revision_notes = notes
-            project.save()
-
-            action_desc = "từ chối" if decision == "REJECT" else "yêu cầu sửa"
-            AuditLog.objects.create(
-                user=request.user,
-                action_type="document_status_change",
-                description=f"Khoa {action_desc} đề tài của {student_label}: {notes}"
-            )
-            return Response({"message": "Đã gửi phản hồi thẩm định đề tài.", "status": "REVISION_REQUIRED"}, status=status.HTTP_200_OK)
+                action_desc = "từ chối" if decision == "REJECT" else "yêu cầu sửa"
+                AuditLog.objects.create(
+                    user=request.user,
+                    action_type="document_status_change",
+                    description=f"Khoa {action_desc} đề tài của {student_label}: {notes}"
+                )
+                return Response({"message": "Đã gửi phản hồi thẩm định đề tài.", "status": "REVISION_REQUIRED"}, status=status.HTTP_200_OK)
 
         return Response({"detail": "Quyết định không hợp lệ (APPROVE hoặc REQUEST_REVISION)."}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -2957,30 +3327,45 @@ class EligibilityDecisionAPIView(APIView):
         return self.handle_decision(request, pk)
 
     def handle_decision(self, request, pk):
+        student_id_param = request.data.get("student_id")
         try:
-            abs_pk = abs(int(pk))
+            raw_pk = int(pk)
         except (ValueError, TypeError):
-            abs_pk = pk
+            return Response({"detail": "Mã hồ sơ / sinh viên không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
 
-        project = GraduationProject.objects.filter(
-            Q(pk=abs_pk) | Q(student_id=abs_pk) | Q(student__user_id=abs_pk)
-        ).first()
+        is_student_lookup = (
+            raw_pk < 0
+            or student_id_param is not None
+            or "/students/" in (getattr(request, "path", "") or "")
+        )
 
-        if not project:
-            # If student has not been allocated a GraduationProject yet (e.g. unassigned student)
-            student = Student.objects.filter(Q(pk=abs_pk) | Q(user_id=abs_pk)).first()
-            if student:
-                project = GraduationProject.objects.filter(student=student).first()
-                if not project:
-                    batch = student.academic_batch or AcademicBatch.objects.filter(is_active=True).first()
-                    project = GraduationProject.objects.create(
-                        student=student,
-                        batch=batch,
-                        status="ALLOCATED",
-                        initial_eligibility="PENDING",
-                    )
-            else:
-                return Response({"detail": "Không tìm thấy hồ sơ đồ án hoặc sinh viên tương ứng."}, status=status.HTTP_404_NOT_FOUND)
+        if is_student_lookup:
+            try:
+                lookup_sid = abs(int(student_id_param)) if student_id_param is not None else abs(raw_pk)
+            except (ValueError, TypeError):
+                return Response({"detail": "student_id không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+            student = Student.objects.filter(Q(pk=lookup_sid) | Q(user_id=lookup_sid)).first()
+            if not student:
+                return Response({"detail": "Không tìm thấy sinh viên tương ứng."}, status=status.HTTP_404_NOT_FOUND)
+            project = GraduationProject.objects.filter(student=student).first()
+            if not project:
+                return Response(
+                    {
+                        "detail": "Sinh viên chưa được phân công Giảng viên hướng dẫn (chưa có hồ sơ đồ án). Vui lòng phân công GVHD trước khi xét điều kiện.",
+                        "error": "supervisor_required",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
+            project = GraduationProject.objects.filter(pk=raw_pk, student__isnull=False).first()
+            if not project:
+                return Response({"detail": "Không tìm thấy hồ sơ đồ án tương ứng."}, status=status.HTTP_404_NOT_FOUND)
+
+        if project.batch and project.batch.is_closed:
+            return Response(
+                {"detail": f"Đợt {project.batch.batch_code} đã đóng, không thể thay đổi xét điều kiện."},
+                status=status.HTTP_409_CONFLICT,
+            )
         decision = (request.data.get("decision") or "FORCE_APPROVE").strip().upper()
         reason = request.data.get("reason", "")
 
@@ -3093,15 +3478,35 @@ class DeferralDecisionAPIView(APIView):
             return Response({"message": "Khoa đã duyệt bảo lưu thành công.", "status": "DEFERRED"}, status=status.HTTP_200_OK)
 
         elif decision == "REJECT_DEFERRAL":
-            final_reason = reason or "Khoa từ chối đơn bảo lưu -> Không đạt"
+            from .models import DefenseScheduleSlot, SupervisorQuota
+            final_reason = reason or "Khoa từ chối đơn bảo lưu -> Loại khỏi đợt"
             now = timezone.now()
             with transaction.atomic():
                 project.deferral_status = "REJECTED"
-                project.status = "FAILED"
+                project.status = "DISQUALIFIED"
+                project.initial_eligibility = "DISQUALIFIED"
                 project.is_eligible_for_defense = False
+                project.ineligibility_reason = final_reason
                 project.deferral_reason = final_reason
                 project.deferral_decided_at = now
+                project.council = None
+                project.reviewer = None
                 project.save()
+                DefenseScheduleSlot.objects.filter(project=project).delete()
+                if project.supervisor_id and project.batch_id:
+                    active_count = (
+                        GraduationProject.objects.filter(
+                            batch_id=project.batch_id,
+                            supervisor_id=project.supervisor_id,
+                            student__isnull=False,
+                        )
+                        .exclude(status__in=["DISQUALIFIED", "DEFERRED"])
+                        .count()
+                    )
+                    SupervisorQuota.objects.filter(
+                        supervisor_id=project.supervisor_id,
+                        batch_id=project.batch_id,
+                    ).update(current_assigned=active_count)
 
                 ThesisDeferralRequest.objects.filter(
                     project=project, status="PENDING"
@@ -3117,7 +3522,7 @@ class DeferralDecisionAPIView(APIView):
                 action_type="group_status_change",
                 description=f"Khoa từ chối đơn bảo lưu của SV {project.student.registration_no} -> Loại khỏi đợt."
             )
-            return Response({"message": "Đã từ chối đơn bảo lưu và loại khỏi đợt đồ án.", "status": "FAILED"}, status=status.HTTP_200_OK)
+            return Response({"message": "Đã từ chối đơn bảo lưu và loại khỏi đợt đồ án.", "status": "DISQUALIFIED"}, status=status.HTTP_200_OK)
 
         return Response({"detail": "Quyết định không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -3195,112 +3600,141 @@ class FinalizeCouncilScoresAPIView(APIView):
     def post(self, request, pk):
         council = get_object_or_404(DefenseCouncil.objects.select_related("batch"), pk=pk)
 
-        non_deferred_projects = list(
-            council.projects.exclude(deferral_status="APPROVED")
-            .select_related("student__user", "final_grade_summary")
-            .order_by("student__registration_no")
-        )
-        if not non_deferred_projects:
-            msg = f"Không thể chốt điểm {council.council_name} vì hội đồng chưa có sinh viên nào đủ điều kiện chốt điểm."
-            return Response(
-                {"error": msg, "detail": msg, "missing_students": []},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        council_members = list(council.members.select_related("supervisor", "user").all())
-        missing_students = []
-        project_score_cache = {}
-
-        for proj in non_deferred_projects:
-            summary = getattr(proj, "final_grade_summary", None)
-            sup_score = proj.supervisor_score if proj.supervisor_score is not None else (
-                summary.supervisor_score if summary else None
-            )
-            rev_score = proj.reviewer_score if proj.reviewer_score is not None else (
-                summary.reviewer_score if summary else None
-            )
-
-            live_scores = list(CouncilLiveScore.objects.filter(project=proj))
-            scored_member_ids = {s.member_id for s in live_scores}
-
-            excluded_sup_ids = {
-                sid for sid in (proj.supervisor_id, proj.reviewer_id) if sid is not None
-            }
-            eligible_members = [
-                m for m in council_members
-                if m.supervisor_id is None or m.supervisor_id not in excluded_sup_ids
-            ]
-
-            missing_reasons = []
-            if sup_score is None:
-                missing_reasons.append("thiếu điểm GVHD")
-            if rev_score is None:
-                missing_reasons.append("thiếu điểm GVPB")
-
-            has_summary_council_avg = (summary is not None and summary.council_avg_score is not None)
-            if eligible_members:
-                missing_members = [m for m in eligible_members if m.id not in scored_member_ids]
-                if missing_members and not has_summary_council_avg:
-                    scored_cnt = len(eligible_members) - len(missing_members)
-                    missing_reasons.append(
-                        f"thiếu điểm chấm Hội đồng ({scored_cnt}/{len(eligible_members)} thành viên)"
-                    )
-            else:
-                if not live_scores and not has_summary_council_avg:
-                    missing_reasons.append("thiếu điểm chấm Hội đồng")
-
-            if missing_reasons:
-                std_name = proj.student.user.get_full_name() if (proj.student and proj.student.user) else ""
-                reg_no = proj.student.registration_no if proj.student else ""
-                missing_students.append({
-                    "project_id": proj.id,
-                    "registration_no": reg_no,
-                    "student_name": std_name,
-                    "missing": missing_reasons,
-                    "reason": ", ".join(missing_reasons),
-                })
-            else:
-                if live_scores:
-                    council_avg = round(sum(s.total_score for s in live_scores) / len(live_scores), 2)
-                else:
-                    council_avg = summary.council_avg_score
-                project_score_cache[proj.id] = (sup_score, rev_score, council_avg)
-
-        if missing_students:
-            err_msg = (
-                f"Không thể chốt điểm {council.council_name} vì còn "
-                f"{len(missing_students)} sinh viên chưa hoàn tất nhập điểm."
-            )
-            return Response(
-                {
-                    "error": err_msg,
-                    "detail": err_msg,
-                    "missing_students": missing_students,
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # --- Check CHAIR membership (hard block) ---
-        chairs = [m for m in council_members if m.role == "CHAIR"]
-        if not chairs:
-            return Response(
-                {"error": f"Không thể chốt điểm {council.council_name}: Hội đồng chưa có Chủ tịch (vai trò CHAIR)."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # --- Warning: chair should be TS+ ---
-        finalize_warnings = []
-        from .services.council_generator import CouncilGeneratorEngine as _CGE
-        chair_sup = chairs[0].supervisor
-        if chair_sup and _CGE._title_rank(chair_sup) < 3:
-            finalize_warnings.append(
-                f"Chủ tịch Hội đồng ({chair_sup.user.get_full_name()} - {chair_sup.academic_title or 'không có học vị'}) "
-                "chưa đạt học vị TS trở lên theo quy định UTC."
-            )
-
-        policy = EvaluationPolicy.objects.filter(batch=council.batch).first()
-
         with transaction.atomic():
+            council = DefenseCouncil.objects.select_for_update().select_related("batch").get(pk=council.pk)
+            if council.is_finalized:
+                msg = f"{council.council_name} đã được chốt điểm trước đó."
+                return Response({"error": msg, "detail": msg}, status=status.HTTP_409_CONFLICT)
+            if council.batch and council.batch.is_closed:
+                msg = f"Đợt đồ án {council.batch.batch_code} đã đóng, không thể chốt điểm Hội đồng."
+                return Response({"error": msg, "detail": msg}, status=status.HTTP_409_CONFLICT)
+
+            non_deferred_projects = list(
+                council.projects.select_for_update().exclude(deferral_status="APPROVED")
+                .exclude(status__in=("DEFERRED", "DISQUALIFIED"))
+                .filter(student__isnull=False)
+                .select_related("student__user", "supervisor__user", "reviewer__user", "final_grade_summary")
+                .order_by("student__registration_no")
+            )
+            if not non_deferred_projects:
+                msg = f"Không thể chốt điểm {council.council_name} vì hội đồng chưa có sinh viên nào đủ điều kiện chốt điểm."
+                return Response(
+                    {"error": msg, "detail": msg, "missing_students": []},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            defending_projects = [p for p in non_deferred_projects if p.status == "DEFENDING"]
+            if defending_projects:
+                names = ", ".join(p.student.registration_no for p in defending_projects if p.student_id)
+                msg = f"Không thể chốt điểm {council.council_name} khi vẫn còn sinh viên đang bảo vệ (DEFENDING): {names}."
+                return Response(
+                    {"error": msg, "detail": msg, "error_code": "project_still_defending"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            council_members = list(council.members.select_related("supervisor", "user").all())
+            chairs = [m for m in council_members if m.role == "CHAIR"]
+            if not chairs:
+                msg = f"Không thể chốt điểm {council.council_name}: Hội đồng chưa có Chủ tịch (vai trò CHAIR)."
+                return Response({"error": msg, "detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+            missing_students = []
+            project_score_cache = {}
+
+            for proj in non_deferred_projects:
+                summary = getattr(proj, "final_grade_summary", None)
+                sup_score = proj.supervisor_score if proj.supervisor_score is not None else (
+                    summary.supervisor_score if summary else None
+                )
+                rev_score = proj.reviewer_score if proj.reviewer_score is not None else (
+                    summary.reviewer_score if summary else None
+                )
+
+                excluded_sup_ids = {
+                    sid for sid in (proj.supervisor_id, proj.reviewer_id) if sid is not None
+                }
+                excluded_user_ids = {
+                    uid for uid in (
+                        proj.supervisor.user_id if proj.supervisor_id and proj.supervisor else None,
+                        proj.reviewer.user_id if proj.reviewer_id and proj.reviewer else None,
+                    ) if uid is not None
+                }
+                eligible_members = [
+                    m for m in council_members
+                    if (m.supervisor_id is None or m.supervisor_id not in excluded_sup_ids)
+                    and (m.user_id is None or m.user_id not in excluded_user_ids)
+                ]
+                eligible_member_ids = [m.id for m in eligible_members]
+                live_scores = list(
+                    CouncilLiveScore.objects.filter(
+                        project=proj, council=council, member_id__in=eligible_member_ids
+                    )
+                )
+                scored_member_ids = {s.member_id for s in live_scores}
+
+                missing_reasons = []
+                if sup_score is None:
+                    missing_reasons.append("thiếu điểm GVHD")
+                if rev_score is None:
+                    missing_reasons.append("thiếu điểm GVPB")
+
+                has_summary_council_avg = (summary is not None and summary.council_avg_score is not None)
+                if eligible_members:
+                    missing_members = [m for m in eligible_members if m.id not in scored_member_ids]
+                    if missing_members and (live_scores or not has_summary_council_avg):
+                        scored_cnt = len(eligible_members) - len(missing_members)
+                        missing_reasons.append(
+                            f"thiếu điểm chấm Hội đồng ({scored_cnt}/{len(eligible_members)} thành viên)"
+                        )
+                else:
+                    if not live_scores and not has_summary_council_avg:
+                        missing_reasons.append("thiếu điểm chấm Hội đồng")
+
+                if missing_reasons:
+                    std_name = proj.student.user.get_full_name() if (proj.student and proj.student.user) else ""
+                    reg_no = proj.student.registration_no if proj.student else ""
+                    missing_students.append({
+                        "project_id": proj.id,
+                        "registration_no": reg_no,
+                        "student_name": std_name,
+                        "missing": missing_reasons,
+                        "reason": ", ".join(missing_reasons),
+                    })
+                else:
+                    if live_scores:
+                        council_avg = round(sum(s.total_score for s in live_scores) / len(live_scores), 2)
+                    else:
+                        council_avg = summary.council_avg_score
+                    project_score_cache[proj.id] = (sup_score, rev_score, council_avg)
+
+            if missing_students:
+                err_msg = (
+                    f"Không thể chốt điểm {council.council_name} vì còn "
+                    f"{len(missing_students)} sinh viên chưa hoàn tất nhập điểm."
+                )
+                return Response(
+                    {
+                        "error": err_msg,
+                        "detail": err_msg,
+                        "missing_students": missing_students,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            # --- Warning: chair should be TS+ ---
+            finalize_warnings = []
+            from .services.council_generator import CouncilGeneratorEngine as _CGE
+            chair_sup = chairs[0].supervisor
+            if chair_sup and _CGE._title_rank(chair_sup) < 3:
+                finalize_warnings.append(
+                    f"Chủ tịch Hội đồng ({chair_sup.user.get_full_name()} - {chair_sup.academic_title or 'không có học vị'}) "
+                    "chưa đạt học vị TS trở lên theo quy định UTC."
+                )
+
+            policy = EvaluationPolicy.objects.filter(batch=council.batch).first()
+            now_ts = timezone.now()
+            notifs_to_create = []
+
             for proj in non_deferred_projects:
                 sup_score, rev_score, council_avg = project_score_cache[proj.id]
                 old_summary_snap = {
@@ -3308,7 +3742,7 @@ class FinalizeCouncilScoresAPIView(APIView):
                     "final_score_10": None,
                     "status": proj.status,
                 }
-                summary, _ = FinalGradeSummary.objects.get_or_create(project=proj)
+                summary, _ = FinalGradeSummary.objects.select_for_update().get_or_create(project=proj)
                 old_summary_snap["council_avg"] = summary.council_avg_score
                 old_summary_snap["final_score_10"] = summary.final_score_10
                 summary.supervisor_score = sup_score
@@ -3320,10 +3754,28 @@ class FinalizeCouncilScoresAPIView(APIView):
 
                 # Promote DEFENDED → PASSED/FAILED based on is_passed
                 new_proj_status = proj.status
-                if proj.status in ("DEFENDED", "DEFENSE_READY"):
+                if proj.status in ("DEFENSE_READY", "WAITING", "DEFENDED", "PASSED", "FAILED") and summary.final_score_10 is not None:
                     new_proj_status = "PASSED" if summary.is_passed else "FAILED"
                     proj.status = new_proj_status
-                    proj.save(update_fields=["status"])
+                    update_fields = ["status"]
+                    if not proj.defense_ended_at:
+                        proj.defense_ended_at = now_ts
+                        update_fields.append("defense_ended_at")
+                    proj.save(update_fields=update_fields)
+                    if proj.student and proj.student.user_id:
+                        res_label = "ĐẠT" if summary.is_passed else "KHÔNG ĐẠT"
+                        notifs_to_create.append(
+                            Notification(
+                                user_id=proj.student.user_id,
+                                title=f"Kết quả bảo vệ đồ án: {res_label}",
+                                message=(
+                                    f"Hội đồng {council.council_name} đã chốt điểm bảo vệ đồ án "
+                                    f"'{proj.topic_title_vi}'. Điểm tổng kết: {summary.final_score_10} ({summary.final_letter_grade})."
+                                ),
+                                notification_type="general",
+                                action_url="/student/dashboard?tab=utc_graduation&subtab=grade",
+                            )
+                        )
 
                 ScoreChangeLog.record(
                     "FINAL_GRADE",
@@ -3341,8 +3793,11 @@ class FinalizeCouncilScoresAPIView(APIView):
                     reason="Chốt điểm Hội đồng",
                 )
 
+            if notifs_to_create:
+                Notification.objects.bulk_create(notifs_to_create)
+
             council.is_finalized = True
-            council.locked_at = timezone.now()
+            council.locked_at = now_ts
             council.locked_by = request.user
             council.save(update_fields=["is_finalized", "locked_at", "locked_by"])
 
@@ -3509,7 +3964,8 @@ class AcademicStaffFinalGradesAPIView(APIView):
             })
 
         # Lấy danh sách đồ án tốt nghiệp
-        projects_qs = GraduationProject.objects.filter(batch=batch).select_related(
+        policy = EvaluationPolicy.objects.filter(batch=batch).first()
+        projects_qs = GraduationProject.objects.filter(batch=batch, student__isnull=False).select_related(
             "student__user",
             "student__course_class",
             "supervisor__user",
@@ -3519,7 +3975,10 @@ class AcademicStaffFinalGradesAPIView(APIView):
         ).order_by("student__course_class__class_code", "student__registration_no")
 
         if class_id:
-            projects_qs = projects_qs.filter(student__course_class_id=class_id)
+            try:
+                projects_qs = projects_qs.filter(student__course_class_id=int(class_id))
+            except (TypeError, ValueError):
+                return Response({"detail": "class_id không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
 
         if search:
             projects_qs = projects_qs.filter(
@@ -3539,18 +3998,8 @@ class AcademicStaffFinalGradesAPIView(APIView):
         for p in projects_qs:
             std = p.student
             usr = std.user
-            summary = getattr(p, "final_grade_summary", None)
-            is_deferred = (p.deferral_status == "APPROVED")
-
-            # Auto calculate if missing
-            if not summary and (p.supervisor_score is not None or p.reviewer_score is not None):
-                summary, _ = FinalGradeSummary.objects.get_or_create(project=p)
-                summary.supervisor_score = p.supervisor_score
-                summary.reviewer_score = p.reviewer_score
-                scores = list(CouncilLiveScore.objects.filter(project=p))
-                if scores:
-                    summary.council_avg_score = round(sum(s.total_score for s in scores) / len(scores), 2)
-                summary.calculate_and_save()
+            summary = DocumentGenerationService._compute_in_memory_summary(p, policy=policy)
+            is_deferred = (p.deferral_status == "APPROVED" or p.status == "DEFERRED")
 
             if is_deferred:
                 deferred_count += 1
@@ -3818,15 +4267,9 @@ class GradeAppealDecideAPIView(APIView):
     permission_classes = [IsAuthenticated, IsAdminUserRole]
 
     def post(self, request, pk):
-        appeal = get_object_or_404(GradeAppeal.objects.select_related("project__council", "project__student__user"), pk=pk)
+        from .models import CouncilMember, DefenseMinutes, DefenseScheduleSlot
 
-        if appeal.status != "PENDING":
-            return Response(
-                {"detail": "Đơn này đã được xử lý (không còn ở trạng thái PENDING)."},
-                status=status.HTTP_409_CONFLICT,
-            )
-
-        decision = request.data.get("decision", "").strip().upper()
+        decision = (request.data.get("decision") or "").strip().upper()
         note = (request.data.get("note") or "").strip()
         if decision not in ("APPROVED", "REJECTED"):
             return Response(
@@ -3834,8 +4277,30 @@ class GradeAppealDecideAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        proj = appeal.project
         with transaction.atomic():
+            appeal = get_object_or_404(
+                GradeAppeal.objects.select_for_update().select_related(
+                    "project__batch", "project__council__batch", "project__student__user"
+                ),
+                pk=pk,
+            )
+            if appeal.status != "PENDING":
+                return Response(
+                    {"detail": "Đơn này đã được xử lý (không còn ở trạng thái PENDING)."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            proj = (
+                GraduationProject.objects.select_for_update()
+                .select_related("batch", "council", "student__user")
+                .get(pk=appeal.project_id)
+            )
+            if proj.batch and proj.batch.is_closed:
+                return Response(
+                    {"detail": f"Đợt {proj.batch.batch_code} đã đóng, không thể xử lý đơn phúc khảo."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
             appeal.status = decision
             appeal.decision_note = note
             appeal.decided_by = request.user
@@ -3843,7 +4308,8 @@ class GradeAppealDecideAPIView(APIView):
             appeal.save(update_fields=["status", "decision_note", "decided_by", "decided_at"])
 
             if decision == "APPROVED" and appeal.appeal_type == "RE_DEFENSE":
-                # Snapshot điểm cũ trước khi reset
+                old_council = proj.council
+                # Snapshot điểm cũ & biên bản trước khi reset
                 live_scores = list(CouncilLiveScore.objects.filter(project=proj).select_related("member__user"))
                 score_snapshot = [
                     {
@@ -3852,6 +4318,15 @@ class GradeAppealDecideAPIView(APIView):
                     }
                     for s in live_scores
                 ]
+                minutes_obj = DefenseMinutes.objects.filter(project=proj).first()
+                minutes_snap = (
+                    {
+                        "questions": minutes_obj.questions,
+                        "answers": minutes_obj.answers,
+                        "conclusion": minutes_obj.conclusion,
+                    }
+                    if minutes_obj else None
+                )
                 summary = None
                 try:
                     summary = proj.final_grade_summary
@@ -3862,20 +4337,27 @@ class GradeAppealDecideAPIView(APIView):
                     "final_score_10": summary.final_score_10 if summary else None,
                     "status": proj.status,
                     "member_scores": score_snapshot,
+                    "minutes": minutes_snap,
                 }
                 ScoreChangeLog.record(
                     "RE_DEFENSE",
                     project=proj,
-                    council=proj.council,
+                    council=old_council,
                     changed_by=request.user,
                     old=old_snap,
                     new=None,
                     reason=f"Chấp thuận đơn bảo vệ lại #{appeal.id}: {note}",
                 )
 
-                # Xóa điểm hội đồng và chữ ký biên bản
+                # Xóa điểm hội đồng và chữ ký biên bản; reset nội dung biên bản
                 CouncilLiveScore.objects.filter(project=proj).delete()
                 DefenseMinutesSignature.objects.filter(project=proj).delete()
+                if minutes_obj:
+                    minutes_obj.questions = ""
+                    minutes_obj.answers = ""
+                    minutes_obj.conclusion = ""
+                    minutes_obj.updated_by = request.user
+                    minutes_obj.save(update_fields=["questions", "answers", "conclusion", "updated_by", "updated_at"])
 
                 # Reset FinalGradeSummary council_avg
                 if summary:
@@ -3891,12 +4373,68 @@ class GradeAppealDecideAPIView(APIView):
                         "final_letter_grade", "classification", "is_passed", "is_finalized",
                     ])
 
-                # Reset project status
+                # Reset project status & revision fields; detach nếu hội đồng cũ đã chốt điểm
+                update_fields = [
+                    "status", "defense_started_at", "defense_ended_at", "defense_outcome",
+                    "revision_requirements", "revision_deadline", "revision_submitted_at",
+                    "revision_note", "revision_approved_at",
+                ]
+                if old_council and getattr(old_council, "is_finalized", False):
+                    proj.council = None
+                    update_fields.append("council")
+                    DefenseScheduleSlot.objects.filter(project=proj).delete()
                 proj.status = "DEFENSE_READY"
                 proj.defense_started_at = None
                 proj.defense_ended_at = None
                 proj.defense_outcome = ""
-                proj.save(update_fields=["status", "defense_started_at", "defense_ended_at", "defense_outcome"])
+                proj.revision_requirements = ""
+                proj.revision_deadline = None
+                proj.revision_submitted_at = None
+                proj.revision_note = ""
+                proj.revision_approved_at = None
+                proj.save(update_fields=update_fields)
+
+            elif decision == "APPROVED" and appeal.appeal_type == "REVIEW":
+                ScoreChangeLog.record(
+                    "APPEAL_REVIEW_APPROVED",
+                    project=proj,
+                    council=proj.council,
+                    changed_by=request.user,
+                    old={"status": proj.status},
+                    new={"appeal_id": appeal.id, "appeal_type": "REVIEW"},
+                    reason=f"Chấp thuận đơn phúc khảo điểm #{appeal.id}: {note}",
+                )
+                if proj.council_id:
+                    leader_uids = list(
+                        CouncilMember.objects.filter(
+                            council_id=proj.council_id, role__in=["CHAIR", "SECRETARY"], user_id__isnull=False
+                        ).values_list("user_id", flat=True)
+                    )
+                    st_reg = proj.student.registration_no if proj.student_id else f"#{proj.id}"
+                    for uid in set(leader_uids):
+                        try:
+                            Notification.objects.create(
+                                user_id=uid,
+                                title=f"[Phúc khảo điểm] Đề nghị rà soát điểm SV {st_reg}",
+                                message=(
+                                    f"Admin đã chấp thuận đơn phúc khảo #{appeal.id} cho SV {st_reg}. "
+                                    f"{('Ghi chú: ' + note) if note else ''}"
+                                ).strip(),
+                                notification_type="general",
+                                action_url="/supervisor/dashboard",
+                            )
+                        except Exception:
+                            pass
+
+            st_reg = proj.student.registration_no if (proj and proj.student_id) else f"#{proj.id}"
+            AuditLog.objects.create(
+                user=request.user,
+                action_type="evaluation_update",
+                description=(
+                    f"Khoa {('chấp thuận' if decision == 'APPROVED' else 'từ chối')} đơn {appeal.appeal_type} "
+                    f"#{appeal.id} của SV {st_reg}. {note}"
+                ).strip(),
+            )
 
             # Thông báo cho sinh viên
             if proj and proj.student and proj.student.user_id:
@@ -3933,7 +4471,12 @@ class ProjectScoreHistoryAPIView(APIView):
 
     def get(self, request, pk):
         proj = get_object_or_404(GraduationProject, pk=pk)
-        logs = ScoreChangeLog.objects.filter(project=proj).select_related("changed_by", "member__user").order_by("-created_at")
+        logs = ScoreChangeLog.objects.filter(project=proj)
+        if proj.council_id:
+            logs = ScoreChangeLog.objects.filter(
+                Q(project=proj) | Q(project__isnull=True, council_id=proj.council_id)
+            )
+        logs = logs.select_related("changed_by", "member__user").order_by("-created_at")
         data = [
             {
                 "id": log.id,
@@ -3948,5 +4491,57 @@ class ProjectScoreHistoryAPIView(APIView):
             for log in logs
         ]
         return Response(data, status=status.HTTP_200_OK)
+
+
+class AdminMediaDownloadAPIView(APIView):
+    """Tải tệp media có xác thực cho Quản trị viên & Giáo vụ Khoa (chặn path traversal)."""
+    permission_classes = [IsAuthenticated, IsAdminUserRole]
+
+    def get(self, request, file_path=""):
+        import os
+        import mimetypes
+        from django.core.files.storage import default_storage
+        from django.http import FileResponse
+
+        raw_path = (file_path or "").strip().lstrip("/")
+        if not raw_path or "\x00" in raw_path:
+            return Response({"detail": "Đường dẫn tệp không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+
+        safe_rel = os.path.normpath(raw_path).replace("\\", "/")
+        if safe_rel.startswith("..") or os.path.isabs(safe_rel) or ".." in safe_rel.split("/"):
+            return Response({"detail": "Đường dẫn tệp không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+        while safe_rel.startswith("media/"):
+            safe_rel = safe_rel[len("media/"):]
+        if not safe_rel:
+            return Response({"detail": "Đường dẫn tệp không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+
+        fh = None
+        for key in (safe_rel, f"media/{safe_rel}"):
+            try:
+                if default_storage.exists(key):
+                    fh = default_storage.open(key, "rb")
+                    break
+            except Exception:
+                pass
+
+        if fh is None:
+            media_root = os.path.abspath(str(settings.MEDIA_ROOT))
+            cand = os.path.abspath(os.path.join(media_root, safe_rel))
+            try:
+                in_root = os.path.commonpath([cand, media_root]) == media_root
+            except ValueError:
+                in_root = False
+            if in_root and os.path.exists(cand) and os.path.isfile(cand):
+                fh = open(cand, "rb")
+
+        if fh is None:
+            return Response({"detail": "Tệp tin không tồn tại hoặc đã bị xóa."}, status=status.HTTP_404_NOT_FOUND)
+
+        content_type, _ = mimetypes.guess_type(safe_rel)
+        resp = FileResponse(fh, content_type=content_type or "application/octet-stream")
+        resp["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        resp["X-Content-Type-Options"] = "nosniff"
+        return resp
+
 
 

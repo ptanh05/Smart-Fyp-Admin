@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
 import { formatFullName, formatDepartmentName } from '../../utils/nameHelper';
+import { notify, notifyError, confirmDialog, promptDialog, getBlobErrorMessage } from '../../utils/notify';
 import './OutlineManagementPage.css';
 
 interface OutlineGroup {
@@ -93,12 +94,19 @@ export const OutlineManagementPage: React.FC = () => {
       const res = await apiClient.get('/admin/batches/');
       const list = Array.isArray(res.data) ? res.data : (res.data?.results || []);
       setBatches(list);
-      if (list.length > 0 && !selectedBatchId) {
+      const savedId = localStorage.getItem('utc_selected_batch_id');
+      const found = savedId ? list.find((b: any) => b.id === Number(savedId)) : null;
+      if (found) {
+        setSelectedBatchId(found.id);
+      } else if (list.length > 0 && !selectedBatchId) {
         setSelectedBatchId(list[0].id);
+      } else if (list.length === 0) {
+        setLoading(false);
       }
     } catch (err) {
       console.error('Failed to fetch batches:', err);
       setBatches([]);
+      setLoading(false);
     }
   };
 
@@ -109,12 +117,15 @@ export const OutlineManagementPage: React.FC = () => {
       const res = await apiClient.get(`/admin/outline-groups/?batch_id=${selectedBatchId}`);
       const list = Array.isArray(res.data) ? res.data : (res.data?.results || []);
       setGroups(list);
-      if (list.length > 0 && !targetGroupId) {
-        setTargetGroupId(list[0].id);
+      if (list.length > 0) {
+        setTargetGroupId((prev) => (prev && list.some((g: any) => g.id === prev) ? prev : list[0].id));
+      } else {
+        setTargetGroupId(null);
       }
     } catch (err) {
       console.error('Failed to fetch outline groups:', err);
       setGroups([]);
+      setTargetGroupId(null);
     }
   };
 
@@ -160,6 +171,7 @@ export const OutlineManagementPage: React.FC = () => {
 
   useEffect(() => {
     if (selectedBatchId) {
+      setTargetGroupId(null);
       fetchGroups();
       fetchReviews();
       setSelectedProjectIds([]);
@@ -219,10 +231,10 @@ export const OutlineManagementPage: React.FC = () => {
       const q = searchQuery.toLowerCase().trim();
       result = result.filter(
         (r) =>
-          r.student_name.toLowerCase().includes(q) ||
-          r.student_reg_no.toLowerCase().includes(q) ||
-          r.topic_title.toLowerCase().includes(q) ||
-          (r.group_name && r.group_name.toLowerCase().includes(q))
+          (r.student_name || '').toLowerCase().includes(q) ||
+          (r.student_reg_no || '').toLowerCase().includes(q) ||
+          (r.topic_title || '').toLowerCase().includes(q) ||
+          Boolean(r.group_name && r.group_name.toLowerCase().includes(q))
       );
     }
 
@@ -260,12 +272,41 @@ export const OutlineManagementPage: React.FC = () => {
     );
   };
 
-  // Checkbox select all / deselect all
+  // Checkbox select all / deselect all (membership-safe across filters)
+  const displayedProjectIds = useMemo(() => displayedReviews.map((r) => r.project), [displayedReviews]);
+  const allDisplayedSelected =
+    displayedProjectIds.length > 0 && displayedProjectIds.every((id) => selectedProjectIds.includes(id));
+
   const handleToggleSelectAll = () => {
-    if (selectedProjectIds.length === displayedReviews.length) {
-      setSelectedProjectIds([]);
+    if (allDisplayedSelected) {
+      const displayedSet = new Set(displayedProjectIds);
+      setSelectedProjectIds((prev) => prev.filter((id) => !displayedSet.has(id)));
     } else {
-      setSelectedProjectIds(displayedReviews.map((r) => r.project));
+      setSelectedProjectIds((prev) => Array.from(new Set([...prev, ...displayedProjectIds])));
+    }
+  };
+
+  const handleOpenOutlineFile = async (review: OutlineReviewItem) => {
+    const rawUrl = review.outline_file_url || review.outline_file;
+    if (!rawUrl) return;
+    try {
+      const url = rawUrl.startsWith('http') || rawUrl.startsWith('/media/')
+        ? rawUrl
+        : `/media/${rawUrl.replace(/^\/+/, '')}`;
+      const res = await apiClient.get(url, {
+        baseURL: url.startsWith('http') ? undefined : '',
+        responseType: 'blob',
+      });
+      const contentType = typeof res.headers['content-type'] === 'string' && res.headers['content-type']
+        ? res.headers['content-type']
+        : 'application/pdf';
+      const blob = new Blob([res.data], { type: contentType });
+      const blobUrl = window.URL.createObjectURL(blob);
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60000);
+    } catch (err: any) {
+      const msg = await getBlobErrorMessage(err, 'Không thể mở tệp đề cương PDF.');
+      notifyError('Lỗi tải tệp đề cương', msg);
     }
   };
 
@@ -281,12 +322,12 @@ export const OutlineManagementPage: React.FC = () => {
         name: groupName,
         department: department,
       });
-      alert('Thành lập Nhóm xét duyệt đề cương thành công!');
+      notify.success('Thành lập Nhóm xét duyệt đề cương thành công!');
       setShowCreateModal(false);
       setGroupName('');
       fetchGroups();
     } catch (err: any) {
-      alert('Lỗi tạo nhóm: ' + (err.response?.data?.detail || err.response?.data?.error || err.message));
+      notifyError('Lỗi tạo nhóm xét duyệt', err);
     } finally {
       setActionLoading(false);
     }
@@ -313,13 +354,13 @@ export const OutlineManagementPage: React.FC = () => {
         department: editGroupDept,
         members: editGroupMemberIds,
       });
-      alert('Cập nhật Nhóm xét duyệt thành công!');
+      notify.success('Cập nhật Nhóm xét duyệt thành công!');
       setShowEditGroupModal(false);
       setEditingGroup(null);
       fetchGroups();
       fetchReviews();
     } catch (err: any) {
-      alert('Lỗi cập nhật: ' + (err.response?.data?.detail || err.message));
+      notifyError('Lỗi cập nhật nhóm xét duyệt', err);
     } finally {
       setActionLoading(false);
     }
@@ -327,16 +368,21 @@ export const OutlineManagementPage: React.FC = () => {
 
   // Delete Group
   const handleDeleteGroup = async (groupId: number, groupTitle: string) => {
-    if (!window.confirm(`Bạn có chắc chắn muốn xóa "${groupTitle}"?`)) return;
+    const ok = await confirmDialog(`Bạn có chắc chắn muốn xóa nhóm "${groupTitle}"?`, {
+      title: 'Xóa Nhóm xét duyệt',
+      confirmText: 'Xóa nhóm',
+      danger: true,
+    });
+    if (!ok) return;
 
     try {
       setActionLoading(true);
       await apiClient.delete(`/admin/outline-groups/${groupId}/`);
-      alert('Đã xóa nhóm xét duyệt thành công!');
+      notify.success('Đã xóa nhóm xét duyệt thành công!');
       fetchGroups();
       fetchReviews();
     } catch (err: any) {
-      alert('Lỗi xóa nhóm: ' + (err.response?.data?.detail || err.message));
+      notifyError('Lỗi xóa nhóm', err);
     } finally {
       setActionLoading(false);
     }
@@ -346,7 +392,7 @@ export const OutlineManagementPage: React.FC = () => {
   const handleConfirmAssignGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetGroupId || selectedProjectIds.length === 0) {
-      alert('Vui lòng chọn ít nhất một đề cương và chọn nhóm xét duyệt.');
+      notify.warning('Vui lòng chọn ít nhất một đề cương và chọn nhóm xét duyệt.');
       return;
     }
 
@@ -356,13 +402,13 @@ export const OutlineManagementPage: React.FC = () => {
         project_ids: selectedProjectIds,
         group_id: targetGroupId,
       });
-      alert(res.data?.message || `Đã phân công ${res.data?.updated_count || selectedProjectIds.length} đề tài vào nhóm!`);
+      notify.success(res.data?.message || `Đã phân công ${res.data?.updated_count || selectedProjectIds.length} đề tài vào nhóm!`);
       setShowAssignModal(false);
       setSelectedProjectIds([]);
       fetchReviews();
       fetchGroups();
     } catch (err: any) {
-      alert('Lỗi gán nhóm: ' + (err.response?.data?.error || err.message));
+      notifyError('Lỗi gán nhóm', err);
     } finally {
       setActionLoading(false);
     }
@@ -373,9 +419,13 @@ export const OutlineManagementPage: React.FC = () => {
     const isGvDone = review.verdict === 'APPROVED';
     const confirmMsg = isGvDone
       ? `Xác nhận: Khoa phê duyệt đề cương của sinh viên ${review.student_name} (${review.student_reg_no})?\n\nSau khi Khoa duyệt, đề tài sẽ đạt chuẩn và mở khóa Giai đoạn 4 (Báo cáo tuần & Thực hiện đồ án) cho sinh viên.`
-      : `⚠️ Chú ý: Giảng viên hướng dẫn (${review.supervisor_name || 'chưa phân công'}) chưa chốt duyệt đề cương này.\n\nBạn có chắc chắn Khoa muốn duyệt ngay bây giờ để mở khóa Giai đoạn 4 cho sinh viên không?`;
+      : `Chú ý: Giảng viên hướng dẫn (${review.supervisor_name || 'chưa phân công'}) chưa chốt duyệt đề cương này.\n\nBạn có chắc chắn Khoa muốn duyệt ngay bây giờ để mở khóa Giai đoạn 4 cho sinh viên không?`;
 
-    if (!window.confirm(confirmMsg)) return;
+    const ok = await confirmDialog(confirmMsg, {
+      title: 'Phê duyệt đề cương',
+      confirmText: 'Phê duyệt & mở GĐ4',
+    });
+    if (!ok) return;
 
     try {
       setActionLoading(true);
@@ -383,6 +433,7 @@ export const OutlineManagementPage: React.FC = () => {
         verdict: 'APPROVED',
         comments: review.comments || 'Khoa đã thẩm định & phê duyệt đề cương. Cho phép sinh viên bắt đầu thực hiện đồ án.',
       });
+      notify.success(`Đã phê duyệt đề cương cho SV ${review.student_reg_no}!`);
       setReviews((prev) =>
         prev.map((r) =>
           r.id === review.id
@@ -397,7 +448,7 @@ export const OutlineManagementPage: React.FC = () => {
         )
       );
     } catch (err: any) {
-      alert('Lỗi duyệt: ' + (err.response?.data?.detail || err.message));
+      notifyError('Lỗi duyệt đề cương', err);
     } finally {
       setActionLoading(false);
     }
@@ -405,21 +456,36 @@ export const OutlineManagementPage: React.FC = () => {
 
   // Quick Revision Request
   const handleQuickRevision = async (review: OutlineReviewItem) => {
+    const defaultNote = review.comments || 'Cần bổ sung mô hình kiến trúc hệ thống và phân công kế hoạch theo tuần.';
+    const note = await promptDialog(
+      `Nhập nội dung góp ý yêu cầu SV ${review.student_name} (${review.student_reg_no}) chỉnh sửa đề cương:`,
+      {
+        title: 'Yêu cầu chỉnh sửa đề cương',
+        label: 'Nội dung góp ý',
+        defaultValue: defaultNote,
+        required: true,
+        minLength: 3,
+        confirmText: 'Gửi yêu cầu sửa',
+      }
+    );
+    if (note === null) return;
+
     try {
       setActionLoading(true);
       await apiClient.patch(`/admin/outline-reviews/${review.id}/`, {
         verdict: 'REVISION_REQUIRED',
-        comments: review.comments || 'Cần bổ sung mô hình kiến trúc hệ thống và phân công kế hoạch theo tuần.',
+        comments: note.trim(),
       });
+      notify.info(`Đã gửi yêu cầu chỉnh sửa đề cương cho SV ${review.student_reg_no}.`);
       setReviews((prev) =>
         prev.map((r) =>
           r.id === review.id
-            ? { ...r, verdict: 'REVISION_REQUIRED', comments: review.comments || 'Cần bổ sung mô hình kiến trúc hệ thống.' }
+            ? { ...r, verdict: 'REVISION_REQUIRED', comments: note.trim() }
             : r
         )
       );
     } catch (err: any) {
-      alert('Lỗi cập nhật: ' + (err.response?.data?.detail || err.message));
+      notifyError('Lỗi cập nhật yêu cầu chỉnh sửa', err);
     } finally {
       setActionLoading(false);
     }
@@ -444,6 +510,7 @@ export const OutlineManagementPage: React.FC = () => {
         verdict: modalVerdict,
         comments: modalComments,
       });
+      notify.success('Đã lưu kết quả thẩm định đề cương!');
       setReviews((prev) =>
         prev.map((r) =>
           r.id === selectedReview.id
@@ -460,7 +527,7 @@ export const OutlineManagementPage: React.FC = () => {
       setShowReviewModal(false);
       setSelectedReview(null);
     } catch (err: any) {
-      alert('Lỗi lưu kết quả: ' + (err.response?.data?.detail || err.message));
+      notifyError('Lỗi lưu kết quả thẩm định', err);
     } finally {
       setActionLoading(false);
     }
@@ -469,10 +536,17 @@ export const OutlineManagementPage: React.FC = () => {
   // Auto-Assign all projects to existing groups
   const handleAutoAssign = async () => {
     if (groups.length === 0) {
-      alert('Chưa có Nhóm xét duyệt nào! Vui lòng bấm "Thành lập Nhóm mới" trước khi phân nhóm.');
+      notify.warning('Chưa có Nhóm xét duyệt nào! Vui lòng bấm "Thành lập Nhóm mới" trước khi phân nhóm.');
       return;
     }
-    if (!window.confirm(`Bạn có chắc muốn tự động chia đều toàn bộ đề cương vào ${groups.length} nhóm xét duyệt hiện có?`)) {
+    const ok = await confirmDialog(
+      `Bạn có chắc muốn tự động chia đều toàn bộ đề cương vào ${groups.length} nhóm xét duyệt hiện có?`,
+      {
+        title: 'Phân nhóm tự động',
+        confirmText: 'Tự động chia nhóm',
+      }
+    );
+    if (!ok) {
       return;
     }
 
@@ -482,11 +556,11 @@ export const OutlineManagementPage: React.FC = () => {
         action: 'auto_assign',
         batch_id: selectedBatchId,
       });
-      alert(res.data?.message || 'Phân nhóm thẩm định thành công!');
+      notify.success(res.data?.message || 'Phân nhóm thẩm định thành công!');
       fetchReviews();
       fetchGroups();
     } catch (err: any) {
-      alert('Lỗi phân nhóm: ' + (err.response?.data?.error || err.message));
+      notifyError('Lỗi phân nhóm', err);
     } finally {
       setActionLoading(false);
     }
@@ -499,7 +573,11 @@ export const OutlineManagementPage: React.FC = () => {
       ? `Xác nhận Khoa phê duyệt ĐẠT cho ${selectedProjectIds.length} đề cương đã chọn?\n\n(Hệ thống sẽ phê duyệt chính thức và mở khóa Giai đoạn 4 cho các sinh viên này)`
       : 'Xác nhận Khoa phê duyệt nhanh: Đánh dấu ĐẠT YÊU CẦU cho TOÀN BỘ đề cương trong đợt này?\n\n(Toàn bộ sinh viên sẽ được chuyển sang Giai đoạn 4: Báo cáo tuần & Thực hiện đồ án)';
 
-    if (!window.confirm(msg)) return;
+    const ok = await confirmDialog(msg, {
+      title: isSelected ? 'Duyệt các đề cương đã chọn' : 'Duyệt hàng loạt đề cương',
+      confirmText: isSelected ? `Duyệt ${selectedProjectIds.length} đề cương` : 'Duyệt toàn bộ',
+    });
+    if (!ok) return;
 
     try {
       setActionLoading(true);
@@ -508,11 +586,11 @@ export const OutlineManagementPage: React.FC = () => {
         batch_id: selectedBatchId,
         project_ids: isSelected ? selectedProjectIds : undefined,
       });
-      alert(res.data?.message || 'Đã duyệt đạt thành công!');
+      notify.success(res.data?.message || 'Đã duyệt đạt thành công!');
       setSelectedProjectIds([]);
       fetchReviews();
     } catch (err: any) {
-      alert('Lỗi duyệt: ' + (err.response?.data?.error || err.message));
+      notifyError('Lỗi duyệt hàng loạt', err);
     } finally {
       setActionLoading(false);
     }
@@ -527,9 +605,13 @@ export const OutlineManagementPage: React.FC = () => {
             <label>📋 Chọn Đợt ĐATN:</label>
             <select
               value={selectedBatchId || ''}
-              onChange={(e) => setSelectedBatchId(Number(e.target.value))}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                setSelectedBatchId(val);
+                localStorage.setItem('utc_selected_batch_id', String(val));
+              }}
               className="utc-form-select"
-              style={{ minWidth: '260px' }}
+              style={{ minWidth: 0, width: '100%', maxWidth: '280px' }}
             >
               {batches.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -616,9 +698,9 @@ export const OutlineManagementPage: React.FC = () => {
 
         {/* Tab 1: Outlines List & Bulk Assign */}
         {activeViewTab === 'outlines' && (
-          <div className="utc-table-container">
-            {/* Filter and Search Bar */}
-            <div className="utc-filter-bar">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            {/* Filter and Search Bar (ngoài vùng cuộn bảng) */}
+            <div className="utc-filter-bar utc-panel-card" style={{ padding: '1rem 1.25rem', marginBottom: 0 }}>
               <div className="utc-filter-pills">
                 <button
                   className={`utc-pill ${verdictFilter === 'ALL' ? 'active' : ''}`}
@@ -661,7 +743,7 @@ export const OutlineManagementPage: React.FC = () => {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="utc-search-input"
-                  style={{ minWidth: '240px' }}
+                  style={{ minWidth: 0, width: '100%', maxWidth: '280px' }}
                 />
 
                 <button
@@ -683,7 +765,7 @@ export const OutlineManagementPage: React.FC = () => {
                     ✓ Đã chọn <strong>{selectedProjectIds.length}</strong> đề tài
                   </span>
                 </div>
-                <div style={{ display: 'flex', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
                   <button
                     onClick={() => setShowAssignModal(true)}
                     className="utc-btn-primary"
@@ -709,6 +791,8 @@ export const OutlineManagementPage: React.FC = () => {
               </div>
             )}
 
+            <div className="utc-table-container">
+
             {loading ? (
               <div style={{ textAlign: 'center', padding: '3rem', color: '#64748b' }}>Đang tải danh sách đề cương...</div>
             ) : displayedReviews.length === 0 ? (
@@ -722,7 +806,7 @@ export const OutlineManagementPage: React.FC = () => {
                     <th style={{ width: '40px', textAlign: 'center' }}>
                       <input
                         type="checkbox"
-                        checked={displayedReviews.length > 0 && selectedProjectIds.length === displayedReviews.length}
+                        checked={allDisplayedSelected}
                         onChange={handleToggleSelectAll}
                         title="Chọn tất cả"
                       />
@@ -791,21 +875,24 @@ export const OutlineManagementPage: React.FC = () => {
                         </td>
                         {/* Cột Tệp đề cương */}
                         <td>
-                          <a
-                            href={r.outline_file_url || '#'}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => {
-                              if (!r.outline_file_url) {
-                                e.preventDefault();
-                                alert(`Xem bản xem trước Đề cương của sinh viên ${r.student_name} (${r.student_reg_no}):\nĐề tài: ${r.topic_title}\nTrạng thái: ${r.verdict}`);
-                              }
-                            }}
-                            className="utc-file-link"
-                            title="Tải về / Xem bản đề cương PDF"
-                          >
-                            📄 Xem Đề cương
-                          </a>
+                          {r.outline_file_url || r.outline_file ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenOutlineFile(r)}
+                              className="utc-file-link"
+                              title="Tải về / Xem bản đề cương PDF"
+                            >
+                              📄 Xem Đề cương
+                            </button>
+                          ) : (
+                            <span
+                              className="utc-file-link utc-file-link--empty"
+                              style={{ opacity: 0.65, cursor: 'not-allowed' }}
+                              title="Sinh viên chưa nộp tệp PDF đề cương"
+                            >
+                              📄 Chưa nộp
+                            </span>
+                          )}
                         </td>
                         {/* Cột Trạng thái & Cấp duyệt */}
                         <td>
@@ -870,6 +957,7 @@ export const OutlineManagementPage: React.FC = () => {
                 </tbody>
               </table>
             )}
+            </div>
           </div>
         )}
 

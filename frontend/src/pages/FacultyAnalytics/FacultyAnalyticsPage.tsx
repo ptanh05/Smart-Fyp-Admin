@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { featuresApi } from '../../api/features';
+import { useDebounce } from '../../hooks/useDebounce';
 import type { FacultyAnalyticsData, ScoreDiscrepancyResponse } from '../../types';
 import './FacultyAnalyticsPage.css';
 
@@ -94,6 +95,7 @@ export const FacultyAnalyticsPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [batchId, setBatchId] = useState('');
   const [department, setDepartment] = useState('');
+  const debouncedDepartment = useDebounce(department, 350);
   const [showDiscrepancy, setShowDiscrepancy] = useState(false);
 
   const fetchData = useCallback(async () => {
@@ -103,7 +105,7 @@ export const FacultyAnalyticsPage: React.FC = () => {
       const [analytics, disc] = await Promise.allSettled([
         featuresApi.getFacultyAnalytics({
           batch_id: batchId || undefined,
-          department: department || undefined,
+          department: debouncedDepartment || undefined,
         }),
         featuresApi.getScoreDiscrepancy({ batch_id: batchId || undefined }),
       ]);
@@ -113,7 +115,7 @@ export const FacultyAnalyticsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [batchId, department]);
+  }, [batchId, debouncedDepartment]);
 
   useEffect(() => {
     fetchData();

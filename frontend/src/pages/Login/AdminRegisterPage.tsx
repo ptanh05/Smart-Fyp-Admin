@@ -154,7 +154,7 @@ export const AdminRegisterPage: React.FC = () => {
               <input
                 type={showAdminSecret ? 'text' : 'password'}
                 required
-                placeholder="utc-smart-fyp-admin-secret-key-2026"
+                placeholder="Nhập khóa bảo mật Backend Admin"
                 value={adminSecret}
                 onChange={(e) => setAdminSecret(e.target.value)}
               />
@@ -168,9 +168,11 @@ export const AdminRegisterPage: React.FC = () => {
                 {showAdminSecret ? <EyeOffIcon /> : <EyeIcon />}
               </button>
             </div>
-            <small style={{ color: '#64748b', fontSize: '0.8rem', display: 'block', marginTop: 4 }}>
-              * Mã bảo mật mặc định hệ thống UTC: <code>utc-smart-fyp-admin-secret-key-2026</code>
-            </small>
+            {(import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_SSO === 'true') && (
+              <small style={{ color: '#64748b', fontSize: '0.8rem', display: 'block', marginTop: 4 }}>
+                * Chế độ phát triển (DEV): liên hệ quản trị viên hoặc xem biến môi trường <code>ADMIN_REGISTRATION_SECRET</code>.
+              </small>
+            )}
           </div>
 
           <button type="submit" className="admin-login-submit" disabled={loading}>

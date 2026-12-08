@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { featuresApi } from '../../api/features';
 import type { Rubric, RubricCriterion } from '../../types';
+import { notify, notifyError, confirmDialog } from '../../utils/notify';
+import './RubricManagementPage.css';
 
 const ROLES = [
   { value: 'SUPERVISOR', label: 'GV Hướng dẫn' },
@@ -62,6 +64,7 @@ export const RubricManagementPage: React.FC = () => {
     setEditingRubric(null);
     setFormData(emptyRubric());
     setCriteriaForm([]);
+    setError(null);
     setShowForm(true);
   };
 
@@ -69,12 +72,14 @@ export const RubricManagementPage: React.FC = () => {
     setEditingRubric(rubric);
     setFormData({ ...rubric });
     setCriteriaForm(rubric.criteria ? [...rubric.criteria] : []);
+    setError(null);
     setShowForm(true);
   };
 
   const closeForm = () => {
     setShowForm(false);
     setEditingRubric(null);
+    setError(null);
   };
 
   const handleSave = async () => {
@@ -103,23 +108,30 @@ export const RubricManagementPage: React.FC = () => {
   };
 
   const handleDelete = async (rubric: Rubric) => {
-    if (
-      !window.confirm(
-        `Xóa rubric "${rubric.name}"? Nếu đã có điểm nộp, rubric sẽ được chuyển sang trạng thái vô hiệu hóa.`
-      )
-    ) {
+    const ok = await confirmDialog(
+      `Xóa rubric "${rubric.name}"? Nếu đã có điểm nộp, rubric sẽ được chuyển sang trạng thái vô hiệu hóa.`,
+      {
+        title: 'Xóa Rubric đánh giá',
+        confirmText: 'Xác nhận xóa',
+        danger: true,
+      }
+    );
+    if (!ok) {
       return;
     }
     try {
       const result = await featuresApi.deleteRubric(rubric.id!);
       if (result?.deactivated) {
         setSuccess('Rubric đã được vô hiệu hóa (do đã có điểm nộp).');
+        notify.info('Rubric đã được vô hiệu hóa (do đã có điểm nộp).');
       } else {
         setSuccess('Đã xóa rubric thành công.');
+        notify.success('Đã xóa rubric thành công.');
       }
       fetchRubrics();
-    } catch {
+    } catch (err: any) {
       setError('Không thể xóa rubric.');
+      notifyError('Không thể xóa rubric', err);
     }
   };
 
@@ -396,38 +408,32 @@ export const RubricManagementPage: React.FC = () => {
 
         {/* Create/Edit Modal */}
         {showForm && (
-          <div
-            style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'rgba(0,0,0,0.4)',
-              zIndex: 1000,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 20,
-            }}
-          >
-            <div
-              style={{
-                background: '#fff',
-                borderRadius: 12,
-                padding: 28,
-                maxWidth: 680,
-                width: '100%',
-                maxHeight: '90vh',
-                overflowY: 'auto',
-                boxShadow: '0 20px 60px rgba(0,0,0,0.25)',
-              }}
-            >
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 20, color: '#1e293b' }}>
+          <div className="utc-rubric-modal-backdrop">
+            <div className="utc-rubric-modal-card">
+              <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 14, color: '#1e293b' }}>
                 {editingRubric?.id ? 'Cập nhật Rubric' : 'Tạo Rubric Mới'}
               </h3>
 
+              {error && (
+                <div
+                  style={{
+                    background: '#fef2f2',
+                    color: '#dc2626',
+                    border: '1px solid #fecaca',
+                    padding: '9px 12px',
+                    borderRadius: 8,
+                    marginBottom: 14,
+                    fontSize: '0.86rem',
+                    fontWeight: 600,
+                  }}
+                >
+                  {error}
+                </div>
+              )}
+
               <div
+                className="utc-resp-grid-2"
                 style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 1fr',
                   gap: 14,
                   marginBottom: 14,
                 }}
@@ -556,12 +562,9 @@ export const RubricManagementPage: React.FC = () => {
                 {criteriaForm.map((c, i) => (
                   <div
                     key={i}
+                    className="utc-resp-grid-rubric-item"
                     style={{
-                      display: 'grid',
-                      gridTemplateColumns: '1fr 100px 36px',
-                      gap: 8,
                       marginBottom: 8,
-                      alignItems: 'center',
                     }}
                   >
                     <input

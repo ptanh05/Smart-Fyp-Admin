@@ -1,0 +1,49 @@
+/* Rubric Management Page Styling (light + dark mode aware) */
+.utc-rubric-portal {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.utc-rubric-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(4px);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.utc-rubric-modal-card {
+  background: var(--utc-surface, #ffffff);
+  color: var(--utc-text, #0f172a);
+  border: 1px solid var(--utc-border, #e2e8f0);
+  border-radius: 14px;
+  padding: 1.5rem;
+  max-width: 680px;
+  width: 100%;
+  max-height: 90dvh;
+  overflow-y: auto;
+  box-shadow: 0 20px 60px rgba(15, 23, 42, 0.25);
+}
+
+.utc-rubric-criterion-row {
+  display: grid;
+  grid-template-columns: 2fr 120px 40px;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+[data-theme='dark'] .utc-rubric-portal h2,
+[data-theme='dark'] .utc-rubric-modal-card h3 {
+  color: #f8fafc !important;
+}
+
+@media (max-width: 640px) {
+  .utc-rubric-criterion-row {
+    grid-template-columns: 1fr;
+  }
+}

@@ -143,7 +143,7 @@ describe('User Management Page', () => {
     // Fill Form
     fireEvent.change(screen.getByPlaceholderText(/vd: 201200123/i), { target: { value: 'new_student' } });
     fireEvent.change(screen.getByPlaceholderText(/vd: An/i), { target: { value: 'Student' } });
-    fireEvent.change(screen.getByPlaceholderText(/vd: student@lms.utc.edu.vn/i), { target: { value: 'new_student@utc.edu.vn' } });
+    fireEvent.change(screen.getByPlaceholderText(/vd: student@sv\.utc\.edu\.vn/i), { target: { value: 'new_student@utc.edu.vn' } });
 
     // Submit
     fireEvent.click(screen.getByRole('button', { name: /Tạo Tài Khoản Ngay/i }));
