@@ -830,13 +830,23 @@ class GraduationProjectAdminSerializer(serializers.ModelSerializer):
         return None
 
     def get_outline_file_url(self, obj):
-        if obj.outline_pdf_path:
-            url = obj.outline_pdf_path.url if hasattr(obj.outline_pdf_path, 'url') else str(obj.outline_pdf_path)
-            request = self.context.get('request')
-            if request and not url.startswith('http'):
-                return request.build_absolute_uri(url)
-            return url
-        return None
+        # The student portal stores the initial submission on OutlineReview.
+        # A later signed submission is stored on GraduationProject. Support
+        # both locations so Admin does not report an uploaded outline as
+        # missing while it is waiting for review.
+        outline_file = obj.outline_pdf_path
+        if not outline_file:
+            outline_review = getattr(obj, "outline_review", None)
+            outline_file = getattr(outline_review, "outline_file", None)
+
+        if not outline_file:
+            return None
+
+        url = outline_file.url if hasattr(outline_file, "url") else str(outline_file)
+        request = self.context.get("request")
+        if request and not url.startswith(("http://", "https://")):
+            return request.build_absolute_uri(url)
+        return url
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

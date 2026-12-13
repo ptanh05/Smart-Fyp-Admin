@@ -2,6 +2,7 @@
 import datetime
 
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
@@ -89,6 +90,25 @@ class OutlineRoutesAndForceDeleteTests(APITestCase):
             topic_title_vi="Hệ thống thử nghiệm quy trình GĐ1-GĐ6",
             status="OUTLINE_PENDING",
         )
+
+    def test_admin_projects_reports_outline_stored_on_review(self):
+        """Initial student uploads live on OutlineReview, not on the project."""
+        OutlineReview.objects.create(
+            project=self.project,
+            outline_file=SimpleUploadedFile(
+                "de_cuong.pdf",
+                b"%PDF-1.4 test outline",
+                content_type="application/pdf",
+            ),
+        )
+
+        response = self.client.get(f"/admin/projects/?batch_id={self.batch.id}")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        items = response.data if isinstance(response.data, list) else response.data["results"]
+        project_data = next(item for item in items if item["id"] == self.project.id)
+        self.assertTrue(project_data["outline_file_url"])
+        self.assertIn("de_cuong", project_data["outline_file_url"])
 
     def test_outline_groups_and_reviews_endpoints(self):
         # 1. Create outline group

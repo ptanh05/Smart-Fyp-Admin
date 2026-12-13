@@ -2221,6 +2221,7 @@ class GraduationProjectsAdminListAPIView(APIView):
             "final_grade_summary",
             "schedule_slot",
             "batch",
+            "outline_review",
         )
 
         if batch_id:

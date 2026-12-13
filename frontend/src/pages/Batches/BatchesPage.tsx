@@ -2783,7 +2783,7 @@ export const BatchesPage: React.FC = () => {
         {/* MODAL 1: CREATE BATCH */}
         {showCreateModal && (
           <div className="utc-modal-backdrop">
-            <div className="utc-modal-card">
+            <div className="utc-modal-card utc-create-batch-modal">
               <div className="utc-modal-head">
                 <h4>➕ Tạo Đợt Đồ Án Tốt Nghiệp Mới</h4>
                 <button onClick={() => setShowCreateModal(false)} className="utc-btn-close">✕</button>

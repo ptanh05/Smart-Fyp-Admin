@@ -909,6 +909,19 @@
   overflow: hidden;
 }
 
+/* The create form is taller than the viewport on smaller screens. Keep the
+   modal header visible and let the form itself own the vertical scroll. */
+.utc-modal-card.utc-create-batch-modal > form {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.utc-create-batch-modal .utc-modal-foot {
+  flex-shrink: 0;
+}
+
 .utc-modal-card > form > .utc-form-group {
   padding: 0.45rem 1.5rem;
   margin-bottom: 0;
