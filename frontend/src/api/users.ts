@@ -52,8 +52,6 @@ export interface CreateUserPayload {
 
   program_type?: ProgramType;
 
-  education_program?: 'BACHELOR' | 'ENGINEER';
-
   class_name?: string;
 
   course_class_id?: number | null;
@@ -221,8 +219,6 @@ export const usersApi = {
   async importUsersExcel(formData: FormData): Promise<ImportResult> {
 
     const response = await apiClient.post<ImportResult>('/admin/users/import-excel/', formData, {
-
-      timeout: 300000,
 
       headers: {
 

@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
 import { formatFullName, formatDepartmentName } from '../../utils/nameHelper';
-import { notify, notifyError, confirmDialog } from '../../utils/notify';
 import './CouncilsPage.css';
 
 interface CouncilMember {
@@ -63,15 +62,13 @@ export const CouncilsPage: React.FC = () => {
 
   // Create / Edit Council Form (1 Chủ tịch, 2 Thư ký, 2 Ủy viên)
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [savingCouncil, setSavingCouncil] = useState(false);
-  const [savingOverride, setSavingOverride] = useState(false);
   const [editingCouncilId, setEditingCouncilId] = useState<number | null>(null);
   const [councilNumber, setCouncilNumber] = useState(1);
   const [councilName, setCouncilName] = useState('');
   const [defenseRoom, setDefenseRoom] = useState('');
   const [sessionDate, setSessionDate] = useState('');
   const [sessionTime, setSessionTime] = useState('MORNING');
-  const [selectedMembers, setSelectedMembers] = useState<Array<{ user_id: number | ''; role: string; external_institution?: string }>>([]);
+  const [selectedMembers, setSelectedMembers] = useState<Array<{ user_id: number; role: string; external_institution?: string }>>([]);
 
   // Workflow Lock Gate (Item 9: Phân chia -> Điều chỉnh thủ công -> Chốt -> Xếp lịch)
   const [isAllocationLocked, setIsAllocationLocked] = useState(false);
@@ -118,24 +115,20 @@ export const CouncilsPage: React.FC = () => {
   const [reopenTargetCouncil, setReopenTargetCouncil] = useState<DefenseCouncil | null>(null);
   const [reopenReason, setReopenReason] = useState('');
 
+  // Toast for eligibility skipped count
+  const [eligibilityToast, setEligibilityToast] = useState<string | null>(null);
+
   const fetchBatches = async () => {
     try {
       const res = await apiClient.get('/admin/batches/');
       const list = Array.isArray(res.data) ? res.data : (res.data?.results || []);
       setBatches(list);
-      const savedId = localStorage.getItem('utc_selected_batch_id');
-      const found = savedId ? list.find((b: any) => b.id === Number(savedId)) : null;
-      if (found) {
-        setSelectedBatchId(found.id);
-      } else if (list.length > 0 && !selectedBatchId) {
+      if (list.length > 0 && !selectedBatchId) {
         setSelectedBatchId(list[0].id);
-      } else if (list.length === 0) {
-        setLoading(false);
       }
     } catch (err) {
       console.error(err);
       setBatches([]);
-      setLoading(false);
     }
   };
 
@@ -213,32 +206,22 @@ export const CouncilsPage: React.FC = () => {
     if (!selectedBatchId) return;
     if (willLock) {
       if (councils.length === 0) {
-        notify.warning('Vui lòng thành lập Hội đồng trước khi chốt phân chia!');
+        alert('Vui lòng thành lập Hội đồng trước khi chốt phân chia!');
         return;
       }
-      const ok = await confirmDialog(
-        'Xác nhận KHOA CHỐT PHÂN CHIA HỘI ĐỒNG & GIẢNG VIÊN PHẢN BIỆN?\n\n' +
+      if (
+        !confirm(
+          'Xác nhận KHOA CHỐT PHÂN CHIA HỘI ĐỒNG & GIẢNG VIÊN PHẢN BIỆN?\n\n' +
           'Sau khi chốt:\n' +
           '• Danh sách Hội đồng và Giảng viên phản biện sẽ được khóa.\n' +
           '• Đợt đồ án sẽ chuyển sang Giai đoạn 6 (Mở chấm phản biện & Hội đồng).\n' +
-          '• Bước tiếp theo "Tự Động Xếp Lịch Bảo Vệ" sẽ được mở khóa.',
-        {
-          title: 'Chốt phân chia Hội đồng & Phản biện',
-          confirmText: 'Xác nhận chốt',
-        }
-      );
-      if (!ok) {
+          '• Bước tiếp theo "Tự Động Xếp Lịch Bảo Vệ" sẽ được mở khóa.'
+        )
+      ) {
         return;
       }
     } else {
-      const ok = await confirmDialog(
-        'Mở khóa phân chia Hội đồng & Phản biện để tiếp tục điều chỉnh thủ công?',
-        {
-          title: 'Mở khóa phân chia Hội đồng',
-          confirmText: 'Mở khóa',
-        }
-      );
-      if (!ok) {
+      if (!confirm('Mở khóa phân chia Hội đồng & Phản biện để tiếp tục điều chỉnh thủ công?')) {
         return;
       }
     }
@@ -250,11 +233,11 @@ export const CouncilsPage: React.FC = () => {
         lock: willLock,
       });
       setIsAllocationLocked(Boolean(res.data?.is_council_allocation_locked));
-      notify.success(res.data?.message || (willLock ? 'Đã chốt Hội đồng & Phản biện!' : 'Đã mở khóa điều chỉnh!'));
+      alert(res.data?.message || (willLock ? 'Đã chốt Hội đồng & Phản biện!' : 'Đã mở khóa điều chỉnh!'));
       await fetchBatches();
       await fetchData();
     } catch (err: any) {
-      notifyError('Lỗi cập nhật khóa phân chia', err);
+      alert('Lỗi: ' + (err.response?.data?.error || err.response?.data?.detail || err.message));
     } finally {
       setLockingAllocation(false);
     }
@@ -262,7 +245,8 @@ export const CouncilsPage: React.FC = () => {
 
   const _showEligibilityToast = (data: any) => {
     if (data?.skipped_count && data.skipped_count > 0) {
-      notify.warning(`Đã bỏ qua ${data.skipped_count} sinh viên đang ở trạng thái DEFENDING/DEFENDED/PASSED/FAILED.`);
+      setEligibilityToast(`Đã bỏ qua ${data.skipped_count} sinh viên đang ở trạng thái DEFENDING/DEFENDED/PASSED/FAILED.`);
+      setTimeout(() => setEligibilityToast(null), 5000);
     }
   };
 
@@ -277,14 +261,9 @@ export const CouncilsPage: React.FC = () => {
         setIsAllocationLocked(false);
       }
       _showEligibilityToast(res.data);
-      notify.success(
-        nextEligible
-          ? `Đã đánh dấu SV ${proj.student_reg_no} đủ điều kiện bảo vệ.`
-          : `Đã chuyển SV ${proj.student_reg_no} về chưa đủ điều kiện bảo vệ.`
-      );
       await fetchData();
     } catch (err: any) {
-      notifyError('Lỗi cập nhật điều kiện bảo vệ', err);
+      alert('Lỗi cập nhật điều kiện bảo vệ: ' + (err.response?.data?.detail || err.message));
     } finally {
       setTogglingEligibilityId(null);
     }
@@ -292,14 +271,11 @@ export const CouncilsPage: React.FC = () => {
 
   const handleBulkApproveDefenseEligibility = async () => {
     if (!selectedBatchId || ineligibleProjects.length === 0) return;
-    const ok = await confirmDialog(
-      `Xác nhận duyệt ĐỦ ĐIỀU KIỆN BẢO VỆ (GĐ6) cho toàn bộ ${ineligibleProjects.length} sinh viên còn lại trong đợt này?`,
-      {
-        title: 'Duyệt điều kiện bảo vệ hàng loạt',
-        confirmText: `Duyệt ${ineligibleProjects.length} SV`,
-      }
-    );
-    if (!ok) {
+    if (
+      !confirm(
+        `Xác nhận duyệt ĐỦ ĐIỀU KIỆN BẢO VỆ (GĐ6) cho toàn bộ ${ineligibleProjects.length} sinh viên còn lại trong đợt này?`
+      )
+    ) {
       return;
     }
     try {
@@ -311,10 +287,10 @@ export const CouncilsPage: React.FC = () => {
       });
       setIsAllocationLocked(false);
       _showEligibilityToast(res.data);
-      notify.success(res.data?.message || 'Đã xác nhận đủ điều kiện bảo vệ thành công!');
+      alert(res.data?.message || 'Đã xác nhận đủ điều kiện bảo vệ thành công!');
       await fetchData();
     } catch (err: any) {
-      notifyError('Lỗi duyệt điều kiện bảo vệ', err);
+      alert('Lỗi: ' + (err.response?.data?.detail || err.message));
     } finally {
       setTogglingEligibilityId(null);
     }
@@ -351,33 +327,28 @@ export const CouncilsPage: React.FC = () => {
       };
       if (editingSlotId) {
         await apiClient.patch(`/admin/defense/slots/${editingSlotId}/`, payload);
-        notify.success('Đã cập nhật slot lịch bảo vệ thành công!');
+        alert('Đã cập nhật slot lịch bảo vệ thành công!');
       } else {
         await apiClient.post('/admin/defense/slots/', payload);
-        notify.success('Đã xếp lịch bảo vệ thủ công thành công!');
+        alert('Đã xếp lịch bảo vệ thủ công thành công!');
       }
       setShowManualSlotModal(false);
       await fetchData();
     } catch (err: any) {
-      notifyError('Lỗi xung đột / lưu slot lịch bảo vệ', err);
+      alert('Lỗi xung đột/lưu slot: ' + (err.response?.data?.detail || err.response?.data?.error || err.message));
     } finally {
       setSavingSlot(false);
     }
   };
 
   const handleDeleteManualSlot = async (slotId: number) => {
-    const ok = await confirmDialog('Bạn có chắc chắn muốn xóa slot lịch bảo vệ này?', {
-      title: 'Xóa lịch bảo vệ',
-      confirmText: 'Xóa slot',
-      danger: true,
-    });
-    if (!ok) return;
+    if (!confirm('Xóa slot lịch bảo vệ này?')) return;
     try {
       await apiClient.delete(`/admin/defense/slots/${slotId}/`);
-      notify.success('Đã xóa slot lịch bảo vệ.');
+      alert('Đã xóa slot lịch bảo vệ.');
       await fetchData();
     } catch (err: any) {
-      notifyError('Lỗi xóa slot', err);
+      alert('Lỗi xóa slot: ' + (err.response?.data?.detail || err.message));
     }
   };
 
@@ -392,7 +363,7 @@ export const CouncilsPage: React.FC = () => {
     const council = reopenTargetCouncil;
     const doReopen = Boolean(council.is_finalized);
     if (doReopen && !reopenReason.trim()) {
-      notify.warning('Vui lòng nhập lý do mở lại Hội đồng.');
+      alert('Vui lòng nhập lý do mở lại Hội đồng.');
       return;
     }
     try {
@@ -404,13 +375,13 @@ export const CouncilsPage: React.FC = () => {
       });
       setShowReopenModal(false);
       if (res.data?.notification_errors && res.data.notification_errors > 0) {
-        notify.warning(`${res.data?.message || 'Đã xử lý!'} (Lỗi gửi ${res.data.notification_errors} thông báo.)`);
+        alert(`${res.data?.message || 'Đã xử lý!'} (Lỗi gửi ${res.data.notification_errors} thông báo.)`);
       } else {
-        notify.success(res.data?.message || 'Đã xử lý & gửi thông báo Hội đồng!');
+        alert(res.data?.message || 'Đã xử lý & gửi thông báo Hội đồng!');
       }
       await fetchData();
     } catch (err: any) {
-      notifyError('Lỗi xử lý Hội đồng', err);
+      alert('Lỗi: ' + (err.response?.data?.detail || err.message));
     } finally {
       setReopeningCouncilId(null);
     }
@@ -424,11 +395,11 @@ export const CouncilsPage: React.FC = () => {
     setSessionDate('');
     setSessionTime('MORNING');
     setSelectedMembers([
-      { user_id: '', role: 'CHAIR', external_institution: '' },
-      { user_id: '', role: 'SECRETARY', external_institution: '' },
-      { user_id: '', role: 'SECRETARY', external_institution: '' },
-      { user_id: '', role: 'MEMBER', external_institution: '' },
-      { user_id: '', role: 'MEMBER', external_institution: '' },
+      { user_id: 0, role: 'CHAIR', external_institution: '' },
+      { user_id: 0, role: 'SECRETARY', external_institution: '' },
+      { user_id: 0, role: 'SECRETARY', external_institution: '' },
+      { user_id: 0, role: 'MEMBER', external_institution: '' },
+      { user_id: 0, role: 'MEMBER', external_institution: '' },
     ]);
     setShowCreateModal(true);
   };
@@ -451,24 +422,19 @@ export const CouncilsPage: React.FC = () => {
   };
 
   const handleDeleteCouncil = async (council: DefenseCouncil) => {
-    const ok = await confirmDialog(
-      `Bạn có chắc chắn muốn xóa ${council.council_name}?\nCác sinh viên thuộc hội đồng này sẽ được gỡ về trạng thái chờ phân hội đồng.`,
-      {
-        title: `Xóa ${council.council_name}`,
-        confirmText: 'Xóa Hội đồng',
-        danger: true,
-      }
-    );
-    if (!ok) {
+    if (
+      !confirm(
+        `Bạn có chắc chắn muốn xóa ${council.council_name}?\nCác sinh viên thuộc hội đồng này sẽ được gỡ về trạng thái chờ phân hội đồng.`
+      )
+    ) {
       return;
     }
     try {
       await apiClient.delete(`/admin/councils/${council.id}/`);
       setIsAllocationLocked(false);
-      notify.success(`Đã xóa ${council.council_name}.`);
       await fetchData();
     } catch (err: any) {
-      notifyError('Lỗi xóa Hội đồng', err);
+      alert('Lỗi xóa Hội đồng: ' + (err.response?.data?.error || err.response?.data?.detail || err.message));
     }
   };
 
@@ -496,7 +462,6 @@ export const CouncilsPage: React.FC = () => {
       setGenerateResult(res.data);
       if (res.data?.warnings?.length) {
         setAutoGenWarnings(res.data.warnings);
-        notify.warning(res.data.warnings.join('\n'), { title: 'Lưu ý phân công Hội đồng', duration: 7000 });
       }
       setShowAutoGenModal(false);
       setIsAllocationLocked(false);
@@ -517,14 +482,7 @@ export const CouncilsPage: React.FC = () => {
 
   const handleAutoAssignReviewers = async () => {
     if (!selectedBatchId) return;
-    const ok = await confirmDialog(
-      'Khởi chạy tự động phân bổ Hội đồng & Giảng viên phản biện (ràng buộc không trùng GVHD, cân bằng tải)?',
-      {
-        title: 'Phân bổ Hội đồng & GV Phản biện',
-        confirmText: 'Chạy tự động',
-      }
-    );
-    if (!ok) return;
+    if (!confirm('Khởi chạy tự động phân bổ Hội đồng & Giảng viên phản biện (ràng buộc không trùng GVHD, cân bằng tải)?')) return;
 
     try {
       setAssigning(true);
@@ -534,10 +492,9 @@ export const CouncilsPage: React.FC = () => {
       });
       setAssignResult(res.data);
       setIsAllocationLocked(false);
-      notify.success('Đã tự động phân bổ Hội đồng & Giảng viên phản biện thành công!');
       fetchData();
     } catch (err: any) {
-      notifyError('Lỗi phân công phản biện', err);
+      alert('Lỗi phân công phản biện: ' + (err.response?.data?.detail || err.message));
     } finally {
       setAssigning(false);
     }
@@ -559,12 +516,12 @@ export const CouncilsPage: React.FC = () => {
         payload.start_date = startDate;
       }
       const res = await apiClient.post('/admin/defense/auto-schedule/', payload);
-      notify.success(`Đã tự động xếp lịch thành công cho ${res.data?.scheduled_projects_count} đồ án!`);
+      alert(`Đã tự động xếp lịch thành công cho ${res.data?.scheduled_projects_count} đồ án!`);
       setShowScheduleModal(false);
       setActiveTab('schedule');
       fetchData();
     } catch (err: any) {
-      notifyError('Lỗi xếp lịch bảo vệ', err);
+      alert('Lỗi xếp lịch: ' + (err.response?.data?.detail || err.message));
     } finally {
       setScheduling(false);
     }
@@ -579,41 +536,27 @@ export const CouncilsPage: React.FC = () => {
 
   const handleSaveOverride = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!overrideProj || savingOverride) return;
+    if (!overrideProj) return;
 
-    setSavingOverride(true);
     try {
       const res = await apiClient.patch('/admin/defense/override-reviewer/', {
         project_id: overrideProj.id,
         council_id: overrideCouncilId ? Number(overrideCouncilId) : null,
         reviewer_id: overrideReviewerId ? Number(overrideReviewerId) : null,
       });
-      notify.success(res.data?.message || 'Đã điều chỉnh Hội đồng & Phản biện thành công!');
+      alert(res.data?.message || 'Đã điều chỉnh thành công!');
       setShowOverrideModal(false);
       setOverrideProj(null);
       fetchData();
     } catch (err: any) {
-      notifyError('Lỗi điều chỉnh phân công', err);
-    } finally {
-      setSavingOverride(false);
+      alert('Lỗi: ' + (err.response?.data?.detail || err.response?.data?.error || err.message));
     }
   };
 
   const handleCreateCouncil = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedBatchId || !councilName || savingCouncil) return;
+    if (!selectedBatchId || !councilName) return;
 
-    const normalizedMembers = selectedMembers.map((m) => ({
-      user_id: Number(m.user_id),
-      role: m.role,
-      external_institution: m.role === 'EXTERNAL_MEMBER' ? (m.external_institution || '').trim() : '',
-    }));
-    if (normalizedMembers.some((m) => !m.user_id || Number.isNaN(m.user_id))) {
-      notify.warning('Vui lòng chọn đầy đủ giảng viên cho tất cả các vị trí thành viên.');
-      return;
-    }
-
-    setSavingCouncil(true);
     try {
       if (editingCouncilId) {
         await apiClient.patch(`/admin/councils/${editingCouncilId}/`, {
@@ -622,7 +565,7 @@ export const CouncilsPage: React.FC = () => {
           defense_room: defenseRoom,
           session_date: sessionDate || null,
           session_time: sessionTime,
-          members: normalizedMembers,
+          members: selectedMembers,
         });
       } else {
         await apiClient.post('/admin/councils/', {
@@ -632,10 +575,9 @@ export const CouncilsPage: React.FC = () => {
           defense_room: defenseRoom,
           session_date: sessionDate || null,
           session_time: sessionTime,
-          members: normalizedMembers,
+          members: selectedMembers,
         });
       }
-      notify.success(editingCouncilId ? 'Đã cập nhật Hội đồng thành công!' : 'Đã tạo Hội đồng mới thành công!');
       setShowCreateModal(false);
       setEditingCouncilId(null);
       setCouncilName('');
@@ -644,14 +586,12 @@ export const CouncilsPage: React.FC = () => {
       setIsAllocationLocked(false);
       fetchData();
     } catch (err: any) {
-      notifyError('Lỗi lưu Hội đồng', err);
-    } finally {
-      setSavingCouncil(false);
+      alert('Lỗi lưu Hội đồng: ' + (err.response?.data?.error || err.response?.data?.detail || err.message));
     }
   };
 
   const addMemberSlot = () => {
-    setSelectedMembers([...selectedMembers, { user_id: '', role: 'MEMBER', external_institution: '' }]);
+    setSelectedMembers([...selectedMembers, { user_id: 0, role: 'MEMBER', external_institution: '' }]);
   };
 
   const updateMemberSlot = (index: number, field: string, val: any) => {
@@ -696,14 +636,7 @@ export const CouncilsPage: React.FC = () => {
               <select
                 id="batch-select"
                 value={selectedBatchId || ''}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  setSelectedBatchId(val);
-                  localStorage.setItem('utc_selected_batch_id', String(val));
-                  setAssignResult(null);
-                  setGenerateResult(null);
-                  setAutoGenWarnings([]);
-                }}
+                onChange={(e) => setSelectedBatchId(Number(e.target.value))}
                 className="utc-batch-dropdown"
               >
                 {batches.map((b) => (
@@ -848,18 +781,6 @@ export const CouncilsPage: React.FC = () => {
         {/* TAB 1: COUNCILS */}
         {activeTab === 'councils' && (
           <>
-            {autoGenWarnings.length > 0 && !generateResult && (
-              <div className="utc-conflicts-notice-box" style={{ marginBottom: '1rem' }}>
-                <div className="utc-conflicts-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>⚠️ <strong>Cảnh báo tạo hội đồng ({autoGenWarnings.length}):</strong></span>
-                  <button type="button" className="utc-btn-close" onClick={() => setAutoGenWarnings([])}>✕</button>
-                </div>
-                <ul style={{ margin: '0.5rem 0 0 1.25rem', fontSize: '0.84rem' }}>
-                  {autoGenWarnings.map((w, i) => <li key={i}>{w}</li>)}
-                </ul>
-              </div>
-            )}
-
             {/* ⚡ Kết quả Sinh Hội đồng Tự động */}
             {generateResult && (
               <div className={`utc-generate-result-card ${generateResult.success ? 'is-success' : 'is-error'}`}>
@@ -1257,21 +1178,6 @@ export const CouncilsPage: React.FC = () => {
               </div>
 
               <div className="utc-table-container">
-                {(() => {
-                  const displayedReviewerProjects =
-                    studentFilter === 'ELIGIBLE'
-                      ? eligibleProjects
-                      : studentFilter === 'INELIGIBLE'
-                      ? ineligibleProjects
-                      : activeBatchProjects;
-                  if (displayedReviewerProjects.length === 0) {
-                    return (
-                      <div className="utc-empty-text" style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
-                        Chưa có sinh viên nào phù hợp với bộ lọc trạng thái hiện tại.
-                      </div>
-                    );
-                  }
-                  return (
                 <table className="m-stagger utc-custom-table">
                   <thead>
                     <tr>
@@ -1286,7 +1192,12 @@ export const CouncilsPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {displayedReviewerProjects.map((proj, idx) => {
+                    {(studentFilter === 'ELIGIBLE'
+                      ? eligibleProjects
+                      : studentFilter === 'INELIGIBLE'
+                      ? ineligibleProjects
+                      : activeBatchProjects
+                    ).map((proj, idx) => {
                       const eligible = isProjectDefenseEligible(proj);
                       return (
                         <tr key={proj.id}>
@@ -1356,8 +1267,6 @@ export const CouncilsPage: React.FC = () => {
                     })}
                   </tbody>
                 </table>
-                  );
-                })()}
               </div>
             </div>
           </>
@@ -1441,7 +1350,7 @@ export const CouncilsPage: React.FC = () => {
                           <h5 style={{ margin: '0 0 0.75rem 0', color: '#1e3a8a', fontWeight: 700 }}>
                             📅 Ngày {dateKey} ({items.length} sinh viên)
                           </h5>
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))', gap: '0.75rem' }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(rooms.length, 3)}, minmax(240px, 1fr))`, gap: '0.75rem' }}>
                             {rooms.map((roomKey) => {
                               const roomSlots = items
                                 .filter((x) => (x.schedule_slot_info?.room || 'Chưa gán phòng') === roomKey)
@@ -1584,7 +1493,7 @@ export const CouncilsPage: React.FC = () => {
               </div>
               <form onSubmit={handleCreateCouncil}>
                 <div className="utc-modal-body">
-                  <div className="utc-resp-grid-1-2" style={{ gap: '1rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '1rem' }}>
                     <div className="utc-form-group">
                       <label>Số Hội Đồng:</label>
                       <input
@@ -1609,7 +1518,7 @@ export const CouncilsPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="utc-resp-grid-3" style={{ gap: '1rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
                     <div className="utc-form-group">
                       <label>Phòng Bảo Vệ:</label>
                       <input
@@ -1643,7 +1552,7 @@ export const CouncilsPage: React.FC = () => {
                   </div>
 
                   <div className="utc-form-group">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.25rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
                       <label>Thành Viên Hội Đồng (Chuẩn: 1 Chủ tịch, 2 Thư ký, 2 Ủy viên):</label>
                       <button type="button" onClick={addMemberSlot} className="utc-btn-sm-add">
                         + Thêm thành viên
@@ -1651,15 +1560,15 @@ export const CouncilsPage: React.FC = () => {
                     </div>
 
                     {selectedMembers.map((m, idx) => (
-                      <div key={idx} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <div key={idx} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
                         <select
-                          style={{ flex: '2 1 200px', minWidth: 0 }}
+                          style={{ flex: 2 }}
                           className="utc-input"
                           value={m.user_id}
-                          onChange={(e) => updateMemberSlot(idx, 'user_id', e.target.value ? Number(e.target.value) : '')}
+                          onChange={(e) => updateMemberSlot(idx, 'user_id', Number(e.target.value))}
                           required
                         >
-                          <option value="">-- Chọn giảng viên --</option>
+                          <option value={0}>-- Chọn giảng viên --</option>
                           {users.map((u) => (
                             <option key={u.id} value={u.id}>
                               {u.full_name} ({u.username})
@@ -1668,7 +1577,7 @@ export const CouncilsPage: React.FC = () => {
                         </select>
 
                         <select
-                          style={{ flex: '1.5 1 160px', minWidth: 0 }}
+                          style={{ flex: 1.5 }}
                           className="utc-input"
                           value={m.role}
                           onChange={(e) => updateMemberSlot(idx, 'role', e.target.value)}
@@ -1679,17 +1588,6 @@ export const CouncilsPage: React.FC = () => {
                           <option value="EXTERNAL_MEMBER">Ủy viên ngoài trường</option>
                         </select>
 
-                        {m.role === 'EXTERNAL_MEMBER' && (
-                          <input
-                            type="text"
-                            style={{ flex: '1.5 1 180px', minWidth: 0 }}
-                            className="utc-input"
-                            placeholder="Đơn vị công tác ngoài trường"
-                            value={m.external_institution || ''}
-                            onChange={(e) => updateMemberSlot(idx, 'external_institution', e.target.value)}
-                          />
-                        )}
-
                         <button type="button" onClick={() => removeMemberSlot(idx)} className="utc-btn-sm-del">
                           ✕
                         </button>
@@ -1699,10 +1597,8 @@ export const CouncilsPage: React.FC = () => {
                 </div>
 
                 <div className="utc-modal-foot">
-                  <button type="button" onClick={() => setShowCreateModal(false)} disabled={savingCouncil} className="utc-btn-cancel">Hủy</button>
-                  <button type="submit" disabled={savingCouncil} className="utc-btn-primary">
-                    {savingCouncil ? <><span className="m-spinner" aria-hidden="true" /> Đang lưu...</> : 'Lưu Hội Đồng'}
-                  </button>
+                  <button type="button" onClick={() => setShowCreateModal(false)} className="utc-btn-cancel">Hủy</button>
+                  <button type="submit" className="utc-btn-primary">Lưu Hội Đồng</button>
                 </div>
               </form>
             </div>
@@ -1719,7 +1615,7 @@ export const CouncilsPage: React.FC = () => {
               </div>
               <form onSubmit={handleRunAutoSchedule}>
                 <div className="utc-modal-body">
-                  <div className="utc-resp-grid-2" style={{ gap: '1rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                     <div className="utc-form-group">
                       <label htmlFor="auto-schedule-start-date">Ngày bắt đầu bảo vệ:</label>
                       <input
@@ -1747,15 +1643,16 @@ export const CouncilsPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="utc-resp-grid-2" style={{ gap: '1rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                     <div className="utc-form-group">
                       <label htmlFor="auto-schedule-morning">Giờ bắt đầu ca sáng:</label>
                       <input
                         id="auto-schedule-morning"
-                        type="time"
+                        type="text"
                         value={morningStart}
                         onChange={(e) => setMorningStart(e.target.value)}
                         className="utc-input"
+                        placeholder="08:00"
                         required
                       />
                     </div>
@@ -1763,10 +1660,11 @@ export const CouncilsPage: React.FC = () => {
                       <label htmlFor="auto-schedule-afternoon">Giờ bắt đầu ca chiều:</label>
                       <input
                         id="auto-schedule-afternoon"
-                        type="time"
+                        type="text"
                         value={afternoonStart}
                         onChange={(e) => setAfternoonStart(e.target.value)}
                         className="utc-input"
+                        placeholder="13:30"
                         required
                       />
                     </div>
@@ -1837,10 +1735,8 @@ export const CouncilsPage: React.FC = () => {
                 </div>
 
                 <div className="utc-modal-foot">
-                  <button type="button" onClick={() => setShowOverrideModal(false)} disabled={savingOverride} className="utc-btn-cancel">Hủy</button>
-                  <button type="submit" disabled={savingOverride} className="utc-btn-primary">
-                    {savingOverride ? <><span className="m-spinner" aria-hidden="true" /> Đang lưu...</> : 'Xác Nhận Điều Chỉnh'}
-                  </button>
+                  <button type="button" onClick={() => setShowOverrideModal(false)} className="utc-btn-cancel">Hủy</button>
+                  <button type="submit" className="utc-btn-primary">Xác Nhận Điều Chỉnh</button>
                 </div>
               </form>
             </div>
@@ -1890,7 +1786,7 @@ export const CouncilsPage: React.FC = () => {
                       ))}
                     </select>
                   </div>
-                  <div className="utc-resp-grid-2">
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                     <div className="utc-form-group">
                       <label>Ngày bảo vệ (*):</label>
                       <input type="date" required value={slotDate} onChange={(e) => setSlotDate(e.target.value)} className="utc-input" />
@@ -2011,6 +1907,17 @@ export const CouncilsPage: React.FC = () => {
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* ===== Eligibility Skip Toast ===== */}
+        {eligibilityToast && (
+          <div style={{
+            position: 'fixed', bottom: 24, right: 24, background: '#ffc107', color: '#333',
+            padding: '12px 20px', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,0.15)',
+            zIndex: 10000, maxWidth: 360, fontSize: 14, fontWeight: 500,
+          }}>
+            ⚠️ {eligibilityToast}
           </div>
         )}
       </div>

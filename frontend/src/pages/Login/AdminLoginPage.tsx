@@ -20,7 +20,6 @@ const EyeOffIcon = () => (
 );
 
 export const AdminLoginPage: React.FC = () => {
-  const enableDemoAuth = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_SSO === 'true';
   const navigate = useNavigate();
   const { login, loginWithSso } = useAdminAuth();
   const [identifier, setIdentifier] = useState('');
@@ -47,8 +46,7 @@ export const AdminLoginPage: React.FC = () => {
     try {
       await loginWithSso(undefined, emailVal.trim());
       setShowSsoModal(false);
-      const role = localStorage.getItem('admin_user_type');
-      navigate(role === 'academic_staff' ? '/academic-staff' : '/dashboard');
+      navigate('/dashboard');
     } catch (err: any) {
       setSsoError(err.response?.data?.detail || err.message || 'Xác thực UTC SSO thất bại.');
     } finally {
@@ -62,8 +60,7 @@ export const AdminLoginPage: React.FC = () => {
     setError(null);
     try {
       await login(identifier.trim(), password);
-      const role = localStorage.getItem('admin_user_type');
-      navigate(role === 'academic_staff' || identifier.trim() === 'giao_vu' ? '/academic-staff' : '/dashboard');
+      navigate('/dashboard');
     } catch (err: any) {
       let msg =
         err.response?.data?.detail ||
@@ -195,46 +192,42 @@ export const AdminLoginPage: React.FC = () => {
             {loading ? <><span className="m-spinner" aria-hidden="true" /> Đang xác thực...</> : 'Đăng Nhập Quản Trị'}
           </button>
 
-          {enableDemoAuth && (
-            <>
-              <div style={{ margin: '1rem 0', textAlign: 'center', position: 'relative' }}>
-                <span style={{ background: '#ffffff', padding: '0 10px', color: '#94a3b8', fontSize: '0.8rem', position: 'relative', zIndex: 1 }}>
-                  hoặc đăng nhập cán bộ (Dev/Demo SSO)
-                </span>
-                <div style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: '1px', background: '#e2e8f0', zIndex: 0 }}></div>
-              </div>
+          <div style={{ margin: '1rem 0', textAlign: 'center', position: 'relative' }}>
+            <span style={{ background: '#ffffff', padding: '0 10px', color: '#94a3b8', fontSize: '0.8rem', position: 'relative', zIndex: 1 }}>
+              hoặc đăng nhập cán bộ
+            </span>
+            <div style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: '1px', background: '#e2e8f0', zIndex: 0 }}></div>
+          </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setShowSsoModal(true);
-                  setSsoError(null);
-                }}
-                style={{
-                  width: '100%',
-                  padding: '10px',
-                  borderRadius: '8px',
-                  border: '1px solid #cbd5e1',
-                  background: '#f8fafc',
-                  color: '#1e293b',
-                  fontWeight: 600,
-                  fontSize: '0.85rem',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '8px',
-                  transition: 'all 0.2s ease',
-                }}
-              >
-                <span>🎓</span> Đăng nhập với Email UTC (@utc.edu.vn)
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setShowSsoModal(true);
+              setSsoError(null);
+            }}
+            style={{
+              width: '100%',
+              padding: '10px',
+              borderRadius: '8px',
+              border: '1px solid #cbd5e1',
+              background: '#f8fafc',
+              color: '#1e293b',
+              fontWeight: 600,
+              fontSize: '0.85rem',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              transition: 'all 0.2s ease',
+            }}
+          >
+            <span>🎓</span> Đăng nhập với Email UTC (@utc.edu.vn)
+          </button>
         </form>
 
-        {/* UTC SSO Modal (Dev/Demo only) */}
-        {enableDemoAuth && showSsoModal && (
+        {/* UTC SSO Modal */}
+        {showSsoModal && (
           <div style={{
             position: 'fixed',
             inset: 0,

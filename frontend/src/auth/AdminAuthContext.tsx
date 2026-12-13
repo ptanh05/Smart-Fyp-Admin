@@ -44,18 +44,10 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   });
   const [loading, setLoading] = useState<boolean>(true);
 
-  const applyAuthenticatedUser = (role: UserType, userData?: AdminUser | null) => {
+  const applyUserType = (role: UserType) => {
     setUserType(role);
-    if (userData !== undefined) {
-      setCurrentUser(userData ?? null);
-    }
     try {
       localStorage.setItem('admin_user_type', role);
-      if (userData) {
-        localStorage.setItem('admin_user', JSON.stringify(userData));
-      } else if (userData === null) {
-        localStorage.removeItem('admin_user');
-      }
     } catch {
       /* ignore */
     }
@@ -74,7 +66,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           setAccessToken(res.access);
           setIsAuthenticated(true);
           const role = (res as any).user_type || (res as any).user?.user_type || 'admin';
-          applyAuthenticatedUser(role as UserType, (res as any).user);
+          applyUserType(role as UserType);
         } else if (isMounted) {
           setAccessToken(null);
           setIsAuthenticated(false);
@@ -113,7 +105,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
     setAccessToken(res.access);
     setIsAuthenticated(true);
-    applyAuthenticatedUser((res.user_type || 'admin') as UserType, (res as any).user ?? null);
+    applyUserType((res.user_type || 'admin') as UserType);
   };
 
   const loginWithSso = async (credential?: string, email?: string) => {
@@ -124,7 +116,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
     setAccessToken(res.access);
     setIsAuthenticated(true);
-    applyAuthenticatedUser((res.user_type || 'admin') as UserType, (res as any).user ?? null);
+    applyUserType((res.user_type || 'admin') as UserType);
   };
 
   const register = async (username: string, email: string, password: string, adminSecret: string) => {

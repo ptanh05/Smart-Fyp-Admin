@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
 import { formatFullName } from '../../utils/nameHelper';
-import { notify, notifyError, getBlobErrorMessage, confirmDialog, promptDialog } from '../../utils/notify';
 import './DefenseManagementPage.css';
 
 interface ProjectAdmin {
@@ -42,54 +41,13 @@ const formatMissingStudentItem = (item: any): string => {
   if (typeof item === 'string') return item;
   if (!item || typeof item !== 'object') return String(item);
   const regNo = item.student_reg_no || item.registration_no || item.mssv || '';
-  const name = item.student_name || item.full_name || item.name || item.council_name || '';
+  const name = item.student_name || item.full_name || item.name || '';
   const missing = Array.isArray(item.missing_fields)
     ? item.missing_fields.join(', ')
     : item.missing || item.reason || item.detail || '';
   const label = [regNo, name].filter(Boolean).join(' - ');
   if (label && missing) return `${label}: ${missing}`;
   return label || missing || JSON.stringify(item);
-};
-
-const formatScoreSnapshot = (val: unknown): string => {
-  if (val === null || val === undefined || val === '') return '—';
-  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
-  let obj: any = val;
-  if (typeof val === 'string') {
-    const trimmed = val.trim();
-    if (!trimmed) return '—';
-    try {
-      obj = JSON.parse(trimmed);
-    } catch {
-      return trimmed;
-    }
-  }
-  if (!obj || typeof obj !== 'object') return String(obj);
-  if (Array.isArray(obj)) {
-    return obj.map((item) => formatScoreSnapshot(item)).join('; ') || '—';
-  }
-  const parts: string[] = [];
-  if (obj.final_score_10 !== undefined && obj.final_score_10 !== null) {
-    parts.push(`Điểm TB: ${obj.final_score_10}`);
-  }
-  if (obj.outcome) parts.push(`Kết quả: ${obj.outcome}`);
-  if (obj.status) parts.push(`Trạng thái: ${obj.status}`);
-  if (obj.supervisor_score !== undefined && obj.supervisor_score !== null) {
-    parts.push(`GVHD: ${obj.supervisor_score}`);
-  }
-  if (obj.reviewer_score !== undefined && obj.reviewer_score !== null) {
-    parts.push(`GVPB: ${obj.reviewer_score}`);
-  }
-  if (obj.council_avg_score !== undefined && obj.council_avg_score !== null) {
-    parts.push(`HĐ: ${obj.council_avg_score}`);
-  }
-  if (obj.total_score !== undefined && obj.total_score !== null) {
-    parts.push(`Tổng: ${obj.total_score}`);
-  }
-  if (parts.length > 0) return parts.join(' • ');
-  return Object.entries(obj)
-    .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
-    .join(' • ') || '—';
 };
 
 const extractApiErrorDetails = (data: any, fallback: string): { message: string; details: string[] } => {
@@ -157,7 +115,6 @@ export const DefenseManagementPage: React.FC = () => {
   const [scoreHistoryProject, setScoreHistoryProject] = useState<ProjectAdmin | null>(null);
   const [scoreHistoryLogs, setScoreHistoryLogs] = useState<any[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [historyError, setHistoryError] = useState<string | null>(null);
 
   const selectedBatch = batches.find((b) => b.id === selectedBatchId) || null;
   const selectedCouncil = selectedCouncilId
@@ -171,19 +128,12 @@ export const DefenseManagementPage: React.FC = () => {
       const res = await apiClient.get(`/admin/batches/?_t=${Date.now()}`);
       const list = Array.isArray(res.data) ? res.data : (res.data?.results || []);
       setBatches(list);
-      const savedId = localStorage.getItem('utc_selected_batch_id');
-      const found = savedId ? list.find((b: any) => b.id === Number(savedId)) : null;
-      if (found) {
-        setSelectedBatchId(found.id);
-      } else if (list.length > 0 && !selectedBatchId) {
+      if (list.length > 0 && !selectedBatchId) {
         setSelectedBatchId(list[0].id);
-      } else if (list.length === 0) {
-        setLoading(false);
       }
     } catch (err) {
       console.error(err);
       setBatches([]);
-      setLoading(false);
     }
   };
 
@@ -203,8 +153,7 @@ export const DefenseManagementPage: React.FC = () => {
       ]);
       const councilsList = Array.isArray(counRes.data) ? counRes.data : (counRes.data?.results || []);
       setCouncils(councilsList);
-      const rawProjects = Array.isArray(projRes.data) ? projRes.data : (projRes.data?.results || []);
-      setProjects(rawProjects.filter((p: any) => Boolean(p.student || p.student_reg_no)));
+      setProjects(Array.isArray(projRes.data) ? projRes.data : (projRes.data?.results || []));
       setDeferralRequests(Array.isArray(defRes.data) ? defRes.data : (defRes.data?.results || []));
 
       if (selectedCouncilId) {
@@ -266,7 +215,7 @@ export const DefenseManagementPage: React.FC = () => {
 
   const handleDownloadToTrinhDocx = async () => {
     if (!selectedCouncilId) {
-      notify.warning('Vui lòng chọn một Hội đồng cụ thể để xuất Tờ trình Word!');
+      alert('Vui lòng chọn một Hội đồng cụ thể để xuất Tờ trình Word!');
       return;
     }
     try {
@@ -281,16 +230,15 @@ export const DefenseManagementPage: React.FC = () => {
       a.href = url;
       a.download = `To_trinh_Hoi_dong_${selectedCouncilId}.docx`;
       a.click();
-      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+      window.URL.revokeObjectURL(url);
     } catch (err) {
-      const msg = await getBlobErrorMessage(err, 'Không thể tải file Tờ trình Word.');
-      notify.error(`Lỗi tải file Tờ trình: ${msg}`);
+      alert('Lỗi tải file Tờ trình: ' + JSON.stringify(err));
     }
   };
 
   const handleDownloadBienBanExcel = async () => {
     if (!selectedCouncilId) {
-      notify.warning('Vui lòng chọn một Hội đồng cụ thể để xuất Biên bản chấm điểm Excel!');
+      alert('Vui lòng chọn một Hội đồng cụ thể để xuất Biên bản chấm điểm Excel!');
       return;
     }
     try {
@@ -305,10 +253,9 @@ export const DefenseManagementPage: React.FC = () => {
       a.href = url;
       a.download = `Bien_ban_cham_diem_HD_${selectedCouncilId}.xlsx`;
       a.click();
-      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+      window.URL.revokeObjectURL(url);
     } catch (err) {
-      const msg = await getBlobErrorMessage(err, 'Không thể tải file Bảng điểm Excel.');
-      notify.error(`Lỗi tải file Bảng điểm Excel: ${msg}`);
+      alert('Lỗi tải file Bảng điểm Excel: ' + JSON.stringify(err));
     }
   };
 
@@ -328,22 +275,25 @@ export const DefenseManagementPage: React.FC = () => {
       a.href = url;
       a.download = `Bao_cao_du_lieu_cuoi_ky_Dot_${selectedBatchId}.xlsx`;
       a.click();
-      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+      window.URL.revokeObjectURL(url);
     } catch (err: any) {
-      const msg = await getBlobErrorMessage(err, 'Không thể xuất báo cáo dữ liệu cuối kỳ.');
       let errData = err.response?.data;
       if (errData instanceof Blob) {
         try {
-          errData = JSON.parse(await errData.text());
+          const text = await errData.text();
+          errData = JSON.parse(text);
         } catch {
           errData = null;
         }
       }
-      const { details } = extractApiErrorDetails(errData, msg);
+      const { message, details } = extractApiErrorDetails(
+        errData,
+        err.message || 'Không thể xuất báo cáo dữ liệu cuối kỳ.'
+      );
       setActionNotice({
         type: 'error',
         title: 'Lỗi xuất dữ liệu cuối kỳ',
-        message: msg,
+        message,
         details,
       });
     } finally {
@@ -361,26 +311,15 @@ export const DefenseManagementPage: React.FC = () => {
       return;
     }
     if (selectedCouncil?.is_finalized || selectedBatch?.is_closed) return;
-    const ok = await confirmDialog(
-      'Xác nhận Hội đồng chấm thi đã hoàn thành và CHỐT ĐIỂM chính thức? Sau khi chốt, điểm số sẽ được khóa.',
-      {
-        title: 'Chốt điểm Hội đồng',
-        confirmText: 'Chốt điểm chính thức',
-      }
-    );
-    if (!ok) return;
+    if (!confirm('Xác nhận Hội đồng chấm thi đã hoàn thành và CHỐT ĐIỂM chính thức? Sau khi chốt, điểm số sẽ được khóa.')) return;
     try {
       setFinalizing(true);
       setActionNotice(null);
       const res = await apiClient.post(`/admin/councils/${selectedCouncilId}/finalize-scores/`);
-      const warnings: string[] = Array.isArray(res.data?.warnings)
-        ? res.data.warnings.map((w: any) => formatMissingStudentItem(w))
-        : [];
       setActionNotice({
-        type: warnings.length > 0 ? 'warning' : 'success',
-        title: warnings.length > 0 ? 'Chốt điểm hoàn tất (có cảnh báo)' : 'Chốt điểm Hội đồng thành công',
+        type: 'success',
+        title: 'Chốt điểm Hội đồng thành công',
         message: res.data?.message || 'Đã xác nhận chốt điểm chính thức cho Hội đồng.',
-        details: warnings.length > 0 ? warnings : undefined,
       });
       await fetchData();
     } catch (err: any) {
@@ -401,15 +340,7 @@ export const DefenseManagementPage: React.FC = () => {
 
   const handleCloseBatch = async () => {
     if (!selectedBatchId || selectedBatch?.is_closed || !allCouncilsFinalized) return;
-    const ok = await confirmDialog(
-      'Khoa xác nhận HOÀN TẤT VÀ KẾT THÚC ĐỢT ĐỒ ÁN TỐT NGHIỆP? Toàn bộ hồ sơ sẽ được lưu trữ.',
-      {
-        title: 'Kết thúc & đóng đợt đồ án',
-        confirmText: 'Hoàn tất đợt',
-        danger: true,
-      }
-    );
-    if (!ok) return;
+    if (!confirm('Khoa xác nhận HOÀN TẤT VÀ KẾT THÚC ĐỢT ĐỒ ÁN TỐT NGHIỆP? Toàn bộ hồ sơ sẽ được lưu trữ.')) return;
     try {
       setClosingBatch(true);
       setActionNotice(null);
@@ -451,10 +382,9 @@ export const DefenseManagementPage: React.FC = () => {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       setImportResult(res.data);
-      notify.success('Đã import dữ liệu học vụ trước bảo vệ thành công!');
       fetchData();
     } catch (err: any) {
-      notifyError('Lỗi import dữ liệu học vụ', err);
+      alert('Lỗi: ' + (err.response?.data?.detail || err.message));
     } finally {
       setImporting(false);
     }
@@ -462,35 +392,21 @@ export const DefenseManagementPage: React.FC = () => {
 
   const handleDeferralDecision = async (projId: number, decision: 'APPROVE_DEFERRAL' | 'REJECT_DEFERRAL', regNo: string) => {
     const isApprove = decision === 'APPROVE_DEFERRAL';
-    const reasonPrompt = await promptDialog(
-      isApprove
-        ? `Phê duyệt đơn xin bảo lưu đồ án cho sinh viên ${regNo}.`
-        : `Từ chối đơn bảo lưu và loại sinh viên ${regNo} khỏi đợt bảo vệ.`,
-      {
-        title: isApprove ? 'Duyệt đơn bảo lưu' : 'Từ chối bảo lưu',
-        label: isApprove ? 'Ghi chú duyệt bảo lưu' : 'Lý do từ chối bảo lưu',
-        defaultValue: isApprove
-          ? 'Đủ điều kiện bảo lưu theo quy chế đào tạo'
-          : 'Không đạt yêu cầu bảo lưu',
-        placeholder: isApprove ? 'Nhập ghi chú phê duyệt...' : 'Nhập lý do từ chối...',
-        required: true,
-        minLength: 3,
-        danger: !isApprove,
-        confirmText: isApprove ? 'Duyệt bảo lưu' : 'Từ chối bảo lưu',
-      }
-    );
+    const reasonPrompt = isApprove
+      ? prompt(`Nhập ghi chú duyệt đơn bảo lưu cho SV ${regNo}:`, 'Đủ điều kiện bảo lưu theo quy chế đào tạo')
+      : prompt(`Nhập lý do từ chối bảo lưu cho SV ${regNo} (Loại khỏi đợt):`, 'Không đạt yêu cầu bảo lưu');
 
     if (reasonPrompt === null) return;
 
     try {
       const res = await apiClient.patch(`/admin/projects/${projId}/deferral-decision/`, {
         decision: decision,
-        reason: reasonPrompt.trim(),
+        reason: reasonPrompt,
       });
-      notify.success(res.data?.message || 'Xử lý hồ sơ bảo lưu thành công!');
+      alert(res.data?.message || 'Xử lý thành công!');
       fetchData();
     } catch (err: any) {
-      notifyError('Lỗi xử lý bảo lưu', err);
+      alert('Lỗi: ' + (err.response?.data?.detail || err.message));
     }
   };
 
@@ -498,14 +414,12 @@ export const DefenseManagementPage: React.FC = () => {
     setScoreHistoryProject(proj);
     setShowScoreHistory(true);
     setScoreHistoryLogs([]);
-    setHistoryError(null);
     setLoadingHistory(true);
     try {
       const res = await apiClient.get(`/admin/projects/${proj.id}/score-history/`);
-      setScoreHistoryLogs(Array.isArray(res.data) ? res.data : (res.data?.results || res.data?.items || []));
-    } catch (err: any) {
+      setScoreHistoryLogs(Array.isArray(res.data) ? res.data : []);
+    } catch {
       setScoreHistoryLogs([]);
-      setHistoryError(err?.response?.data?.detail || 'Không thể tải lịch sử điểm. Vui lòng thử lại.');
     } finally {
       setLoadingHistory(false);
     }
@@ -535,7 +449,7 @@ export const DefenseManagementPage: React.FC = () => {
       setDeferAdminNotes('');
       await fetchData();
     } catch (err: any) {
-      notifyError('Lỗi lập đơn bảo lưu', err);
+      alert('Lỗi lập đơn bảo lưu: ' + (err.response?.data?.detail || err.message));
     } finally {
       setCreatingDeferral(false);
     }
@@ -584,9 +498,7 @@ export const DefenseManagementPage: React.FC = () => {
                 <select
                   value={selectedBatchId || ''}
                   onChange={(e) => {
-                    const val = Number(e.target.value);
-                    setSelectedBatchId(val);
-                    localStorage.setItem('utc_selected_batch_id', String(val));
+                    setSelectedBatchId(Number(e.target.value));
                     setSelectedCouncilId('');
                     setActionNotice(null);
                   }}
@@ -1092,87 +1004,85 @@ export const DefenseManagementPage: React.FC = () => {
 
         {/* MODAL: SCORE HISTORY VIEWER */}
         {showScoreHistory && scoreHistoryProject && (
-          <div className="utc-modal-backdrop" onClick={() => setShowScoreHistory(false)}>
-            <div className="utc-modal-card" style={{ maxWidth: 740 }} onClick={(e) => e.stopPropagation()}>
-              <div className="utc-modal-head">
+          <div style={{
+            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)',
+            zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}>
+            <div style={{
+              background: '#fff', borderRadius: 12, padding: 28,
+              maxWidth: 680, width: '95%', maxHeight: '80vh', display: 'flex', flexDirection: 'column',
+              boxShadow: '0 8px 32px rgba(0,0,0,0.18)',
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
                 <div>
-                  <h4>📋 Lịch Sử Điểm</h4>
-                  <p className="utc-modal-sub">
+                  <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#1e293b' }}>
+                    📋 Lịch Sử Điểm
+                  </h3>
+                  <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
                     {scoreHistoryProject.student_reg_no} — {formatFullName(scoreHistoryProject.student_name)}
                   </p>
                 </div>
                 <button
-                  type="button"
                   onClick={() => setShowScoreHistory(false)}
-                  className="utc-btn-close"
-                  aria-label="Đóng lịch sử điểm"
+                  style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: '#64748b', lineHeight: 1 }}
                 >
                   ✕
                 </button>
               </div>
-              <div className="utc-modal-body">
+              <div style={{ overflowY: 'auto', flex: 1 }}>
                 {loadingHistory ? (
-                  <p className="utc-loading-text">Đang tải...</p>
-                ) : historyError ? (
-                  <p className="utc-empty-text" style={{ color: '#dc2626' }}>{historyError}</p>
+                  <p style={{ color: '#64748b', textAlign: 'center', padding: 24 }}>Đang tải...</p>
                 ) : scoreHistoryLogs.length === 0 ? (
-                  <p className="utc-empty-text">Chưa có nhật ký điểm nào.</p>
+                  <p style={{ color: '#94a3b8', textAlign: 'center', padding: 24 }}>Chưa có nhật ký điểm nào.</p>
                 ) : (
-                  <div style={{ overflowX: 'auto' }}>
-                    <table className="utc-modern-table" style={{ fontSize: 13 }}>
-                      <thead>
-                        <tr>
-                          <th>Thời gian</th>
-                          <th>Loại thay đổi</th>
-                          <th>Giá trị cũ</th>
-                          <th>Giá trị mới</th>
-                          <th>Người thực hiện</th>
-                          <th>Lý do</th>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                    <thead>
+                      <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0' }}>
+                        <th style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Thời gian</th>
+                        <th style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Loại thay đổi</th>
+                        <th style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Điểm cũ</th>
+                        <th style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Điểm mới</th>
+                        <th style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Người thực hiện</th>
+                        <th style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Lý do</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {scoreHistoryLogs.map((log: any, idx: number) => (
+                        <tr key={log.id ?? idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                          <td style={{ padding: '8px 10px', whiteSpace: 'nowrap', color: '#64748b' }}>
+                            {log.created_at ? new Date(log.created_at).toLocaleString('vi-VN') : '—'}
+                          </td>
+                          <td style={{ padding: '8px 10px' }}>
+                            <span style={{
+                              background: log.change_type === 'FINAL_GRADE' ? '#cce5ff' : log.change_type === 'COUNCIL_REOPEN' ? '#fff3cd' : '#e2e3e5',
+                              color: log.change_type === 'FINAL_GRADE' ? '#004085' : log.change_type === 'COUNCIL_REOPEN' ? '#856404' : '#495057',
+                              padding: '2px 8px', borderRadius: 20, fontSize: 11, fontWeight: 600,
+                            }}>
+                              {log.change_type || '—'}
+                            </span>
+                          </td>
+                          <td style={{ padding: '8px 10px', color: '#64748b' }}>
+                            {log.old_score !== null && log.old_score !== undefined ? log.old_score : '—'}
+                          </td>
+                          <td style={{ padding: '8px 10px', fontWeight: 600 }}>
+                            {log.new_score !== null && log.new_score !== undefined ? log.new_score : '—'}
+                          </td>
+                          <td style={{ padding: '8px 10px', color: '#475569' }}>
+                            {log.changed_by_name || log.changed_by || '—'}
+                          </td>
+                          <td style={{ padding: '8px 10px', color: '#64748b', maxWidth: 180 }}>
+                            <span title={log.reason}>{log.reason || '—'}</span>
+                          </td>
                         </tr>
-                      </thead>
-                      <tbody>
-                        {scoreHistoryLogs.map((log: any, idx: number) => {
-                          const rawOld = log.old_value ?? log.old_score;
-                          const rawNew = log.new_value ?? log.new_score;
-                          return (
-                            <tr key={log.id ?? idx}>
-                              <td style={{ whiteSpace: 'nowrap' }}>
-                                {log.created_at ? new Date(log.created_at).toLocaleString('vi-VN') : '—'}
-                              </td>
-                              <td>
-                                <span style={{
-                                  background: log.change_type === 'FINAL_GRADE' ? '#cce5ff' : log.change_type === 'COUNCIL_REOPEN' ? '#fff3cd' : '#e2e3e5',
-                                  color: log.change_type === 'FINAL_GRADE' ? '#004085' : log.change_type === 'COUNCIL_REOPEN' ? '#856404' : '#495057',
-                                  padding: '2px 8px', borderRadius: 20, fontSize: 11, fontWeight: 600,
-                                }}>
-                                  {log.change_type_label || log.change_type || '—'}
-                                </span>
-                              </td>
-                              <td style={{ maxWidth: 180, fontSize: 12 }}>
-                                {formatScoreSnapshot(rawOld)}
-                              </td>
-                              <td className="font-bold" style={{ maxWidth: 180, fontSize: 12 }}>
-                                {formatScoreSnapshot(rawNew)}
-                              </td>
-                              <td>
-                                {log.changed_by_name || log.changed_by || 'Hệ thống'}
-                              </td>
-                              <td style={{ maxWidth: 180 }}>
-                                <span title={log.reason}>{log.reason || '—'}</span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                      ))}
+                    </tbody>
+                  </table>
                 )}
               </div>
-              <div className="utc-modal-foot">
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
                 <button
-                  type="button"
                   onClick={() => setShowScoreHistory(false)}
-                  className="utc-btn-cancel"
+                  style={{ padding: '8px 20px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontWeight: 600 }}
                 >
                   Đóng
                 </button>

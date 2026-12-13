@@ -49,13 +49,10 @@ export const ProgressMonitoringPage: React.FC = () => {
         setSelectedBatchId(found.id);
       } else if (list.length > 0 && !selectedBatchId) {
         setSelectedBatchId(list[0].id);
-      } else if (list.length === 0) {
-        setLoading(false);
       }
     } catch (err) {
       console.error(err);
       setBatches([]);
-      setLoading(false);
     }
   };
 
@@ -154,7 +151,7 @@ export const ProgressMonitoringPage: React.FC = () => {
 
         {/* Search & Project Table */}
         <div className="utc-prog-table-card">
-          <div className="utc-panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+          <div className="utc-panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h4>Theo Dõi Chi Tiết Tiến Độ ({filtered.length})</h4>
             <input
               type="text"
@@ -162,7 +159,7 @@ export const ProgressMonitoringPage: React.FC = () => {
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="utc-input"
-              style={{ width: '100%', maxWidth: '340px' }}
+              style={{ width: '320px' }}
             />
           </div>
 

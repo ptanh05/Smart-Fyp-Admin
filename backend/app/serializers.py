@@ -73,21 +73,14 @@ class DepartmentSupervisorSerializer(serializers.ModelSerializer):
 class DepartmentSerializer(serializers.ModelSerializer):
     supervisor_count = serializers.IntegerField(source="supervisors.count", read_only=True)
     supervisors = DepartmentSupervisorSerializer(many=True, read_only=True)
+    name = serializers.SerializerMethodField()
 
     class Meta:
         model = Department
         fields = ["id", "code", "name", "description", "supervisor_count", "supervisors"]
 
-    def validate_name(self, value):
-        cleaned = (value or "").strip()
-        if not cleaned:
-            raise serializers.ValidationError("Tên bộ môn không được để trống.")
-        return cleaned
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        data["name"] = normalize_department_name(instance.name, instance.code)
-        return data
+    def get_name(self, obj):
+        return normalize_department_name(obj.name, obj.code)
 
 
 class ProjectTopicAreaSerializer(serializers.ModelSerializer):
@@ -451,13 +444,7 @@ class AdminCreateUserSerializer(serializers.Serializer):
     phone_number = serializers.CharField(max_length=30, required=False, allow_blank=True)
 
     registration_no = serializers.CharField(max_length=50, required=False, allow_blank=True)
-    staff_id = serializers.CharField(max_length=50, required=False, allow_blank=True)
-    education_program = serializers.ChoiceField(
-        choices=["BACHELOR", "ENGINEER"],
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-    )
+    education_program = serializers.ChoiceField(choices=["BACHELOR", "ENGINEER"], default="BACHELOR", required=False)
     major = serializers.ChoiceField(choices=["CNTT", "KHMT"], default="CNTT", required=False)
     program_type = serializers.ChoiceField(
         choices=["VIET_ANH", "DAI_TRA", "KHMT", "KHOA_CU"],
@@ -555,17 +542,9 @@ class AcademicBatchSerializer(serializers.ModelSerializer):
             "project_count"
         ]
 
-        read_only_fields = [
-            "is_closed",
-            "is_allocation_published",
-            "allocation_published_at",
-            "supplementary_open",
-            "created_at",
-        ]
-
     def validate(self, attrs):
         """Enforce a schedulable window whenever a batch is created or its dates change."""
-        from .services.batch_progress import vietnam_local_date
+        from django.utils import timezone
 
         is_create = self.instance is None
         dates_touched = "start_date" in attrs or "end_date" in attrs
@@ -583,7 +562,7 @@ class AcademicBatchSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(errors)
 
         start_changed = is_create or start != getattr(self.instance, "start_date", None)
-        if start_changed and start < vietnam_local_date():
+        if start_changed and start < timezone.localdate():
             errors["start_date"] = "Ngày bắt đầu không được nằm trong quá khứ."
         if (end - start).days < 50:
             errors["end_date"] = "Ngày kết thúc phải cách ngày bắt đầu ít nhất 50 ngày."
@@ -853,13 +832,8 @@ class GraduationProjectAdminSerializer(serializers.ModelSerializer):
     def get_outline_file_url(self, obj):
         if obj.outline_pdf_path:
             url = obj.outline_pdf_path.url if hasattr(obj.outline_pdf_path, 'url') else str(obj.outline_pdf_path)
-            if not url.startswith(('http://', 'https://')):
-                rel = url.lstrip('/')
-                while rel.startswith('media/'):
-                    rel = rel[len('media/'):]
-                url = f"/media/{rel}" if rel else "/"
             request = self.context.get('request')
-            if request and not url.startswith(('http://', 'https://')):
+            if request and not url.startswith('http'):
                 return request.build_absolute_uri(url)
             return url
         return None

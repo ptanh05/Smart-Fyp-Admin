@@ -1,8 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Pencil, X, AlertTriangle } from 'lucide-react';
+import React, { useState } from 'react';
 import { formatFullName } from '../../utils/nameHelper';
 
-export interface QuotaItem {
+interface QuotaItem {
   id: number;
   supervisor: number;
   supervisor_id_code: string;
@@ -22,42 +21,25 @@ export interface QuotaItem {
 interface Props {
   quota: QuotaItem;
   onSave: (quota: QuotaItem, maxTotal: number) => Promise<void>;
-  readOnly?: boolean;
 }
 
 /**
  * Dòng cấu hình quota (chỉ tiêu hướng dẫn) của 1 giảng viên trong đợt.
  * Cho phép sửa nhanh "Max Quota" và lưu lại.
  */
-export const QuotaRow: React.FC<Props> = ({ quota, onSave, readOnly = false }) => {
+export const QuotaRow: React.FC<Props> = ({ quota, onSave }) => {
   const [editing, setEditing] = useState(false);
   const [maxTotal, setMaxTotal] = useState<number>(quota.max_total_quota ?? 0);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (readOnly && editing) {
-      setEditing(false);
-      setMaxTotal(quota.max_total_quota ?? 0);
-      return;
-    }
-    if (!editing) {
-      setMaxTotal(quota.max_total_quota ?? 0);
-    }
-  }, [quota.max_total_quota, editing, readOnly]);
-
   const assigned = quota.current_assigned || 0;
-  const effectiveMax = editing ? maxTotal : (quota.max_total_quota ?? 0);
-  const isOver = assigned > effectiveMax;
+  const isOver = assigned > maxTotal;
 
   const handleSave = async () => {
-    const safeQuota = Number.isFinite(maxTotal) ? Math.max(0, Math.min(50, Math.trunc(maxTotal))) : 0;
     setSaving(true);
     try {
-      await onSave(quota, safeQuota);
-      setMaxTotal(safeQuota);
+      await onSave(quota, maxTotal);
       setEditing(false);
-    } catch {
-      // Giữ trạng thái chỉnh sửa để người dùng điều chỉnh và lưu lại khi API lỗi
     } finally {
       setSaving(false);
     }
@@ -65,12 +47,12 @@ export const QuotaRow: React.FC<Props> = ({ quota, onSave, readOnly = false }) =
 
   return (
     <tr>
-      <td className="font-mono" style={{ fontSize: '0.82rem' }}>{quota.supervisor_id_code}</td>
-      <td className="font-semibold">{formatFullName(quota.supervisor_name) || '—'}</td>
+      <td style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{quota.supervisor_id_code}</td>
+      <td style={{ fontWeight: 600 }}>{formatFullName(quota.supervisor_name) || '—'}</td>
       <td>
         <span className="utc-badge-edu">{quota.academic_title || '—'}</span>
       </td>
-      <td className="text-muted" style={{ fontSize: '0.84rem' }}>{quota.department || '—'}</td>
+      <td style={{ fontSize: '0.82rem', color: '#64748b' }}>{quota.department || '—'}</td>
       <td>
         {editing ? (
           <input
@@ -78,19 +60,9 @@ export const QuotaRow: React.FC<Props> = ({ quota, onSave, readOnly = false }) =
             min={0}
             max={50}
             value={maxTotal}
-            onChange={(e) => {
-              const raw = e.target.value;
-              if (raw === '') {
-                setMaxTotal(0);
-                return;
-              }
-              const parsed = Number(raw);
-              if (Number.isFinite(parsed)) {
-                setMaxTotal(Math.max(0, Math.min(50, Math.trunc(parsed))));
-              }
-            }}
+            onChange={(e) => setMaxTotal(Number(e.target.value))}
             className="utc-input"
-            style={{ width: '92px', padding: '0.35rem 0.55rem' }}
+            style={{ width: '90px', padding: '0.3rem 0.5rem' }}
             autoFocus
           />
         ) : (
@@ -100,58 +72,50 @@ export const QuotaRow: React.FC<Props> = ({ quota, onSave, readOnly = false }) =
       <td>
         <span
           style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '4px',
             fontWeight: 700,
             color: isOver ? '#b91c1c' : assigned > 0 ? '#0284c7' : '#94a3b8',
           }}
         >
           {assigned}
-          {isOver && (
-            <span title="Số SV đã phân công vượt quá chỉ tiêu" style={{ display: 'inline-flex' }}>
-              <AlertTriangle size={14} color="#d97706" />
-            </span>
-          )}
         </span>
+        {isOver && (
+          <span title="Vượt quota" style={{ marginLeft: 4 }}>
+            ⚠️
+          </span>
+        )}
       </td>
-      <td className="text-center">
+      <td>
         {editing ? (
-          <div style={{ display: 'inline-flex', gap: '0.35rem' }}>
+          <div style={{ display: 'flex', gap: '0.35rem' }}>
             <button
               type="button"
-              className="utc-btn-emerald utc-btn-sm"
+              className="utc-btn-emerald"
+              style={{ fontSize: '0.76rem', padding: '0.28rem 0.6rem' }}
               onClick={handleSave}
-              disabled={saving || readOnly}
+              disabled={saving}
             >
-              {saving ? <span className="m-spinner" aria-hidden="true" /> : <Check size={14} />}
-              <span>{saving ? 'Đang lưu...' : 'Lưu'}</span>
+              {saving ? '...' : '💾 Lưu'}
             </button>
             <button
               type="button"
-              className="utc-btn-cancel utc-btn-sm"
-              disabled={saving}
+              className="utc-btn-cancel"
+              style={{ fontSize: '0.76rem', padding: '0.28rem 0.6rem' }}
               onClick={() => {
                 setMaxTotal(quota.max_total_quota ?? 0);
                 setEditing(false);
               }}
-              aria-label="Hủy chỉnh sửa quota"
             >
-              <X size={14} />
+              ✕
             </button>
           </div>
         ) : (
           <button
             type="button"
-            className="utc-btn-outline utc-btn-sm"
-            disabled={readOnly}
-            onClick={() => {
-              setMaxTotal(quota.max_total_quota ?? 0);
-              setEditing(true);
-            }}
+            className="utc-btn-outline"
+            style={{ fontSize: '0.76rem', padding: '0.28rem 0.6rem' }}
+            onClick={() => setEditing(true)}
           >
-            <Pencil size={13} />
-            <span>Sửa quota</span>
+            ✏️ Sửa quota
           </button>
         )}
       </td>

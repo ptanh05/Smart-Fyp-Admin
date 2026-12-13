@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
 import { formatFullName } from '../../utils/nameHelper';
-import { notify, notifyError, confirmDialog, promptDialog } from '../../utils/notify';
 import './EligibilityPage.css';
 
 interface ProjectEligibility {
@@ -46,6 +45,14 @@ export const EligibilityPage: React.FC = () => {
   const [editReason, setEditReason] = useState<string>('');
   const [savingAcademic, setSavingAcademic] = useState(false);
 
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
   const fetchBatches = async () => {
     try {
       const res = await apiClient.get('/admin/batches/');
@@ -57,13 +64,10 @@ export const EligibilityPage: React.FC = () => {
         setSelectedBatchId(found.id);
       } else if (list.length > 0 && !selectedBatchId) {
         setSelectedBatchId(list[0].id);
-      } else if (list.length === 0) {
-        setLoading(false);
       }
     } catch (err) {
       console.error(err);
       setBatches([]);
-      setLoading(false);
     }
   };
 
@@ -106,10 +110,9 @@ export const EligibilityPage: React.FC = () => {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       setImportResult(res.data);
-      notify.success('Đã import bảng điểm xét điều kiện thành công!');
       fetchProjects();
     } catch (err: any) {
-      notifyError('Lỗi import điểm xét điều kiện', err);
+      setToast({ type: 'error', message: 'Lỗi import: ' + (err.response?.data?.detail || err.message) });
     } finally {
       setImporting(false);
     }
@@ -155,14 +158,18 @@ export const EligibilityPage: React.FC = () => {
         decision: 'FORCE_APPROVE',
         reason: forceReason.trim() || 'Khoa phê duyệt đặc cách theo đơn giải trình',
       });
-      notify.success(
-        `Đã Force Approve đặc cách thành công cho SV ${formatFullName(forceProject.student_name)} (${forceProject.student_reg_no})!`
-      );
+      setToast({
+        type: 'success',
+        message: `Đã Force Approve đặc cách thành công cho SV ${formatFullName(forceProject.student_name)} (${forceProject.student_reg_no})!`,
+      });
       setForceProject(null);
       setForceReason('');
       fetchProjects();
     } catch (err: any) {
-      notifyError('Lỗi đặc cách', err);
+      setToast({
+        type: 'error',
+        message: 'Lỗi đặc cách: ' + (err.response?.data?.detail || err.message),
+      });
     } finally {
       setSubmittingForce(false);
     }
@@ -171,18 +178,12 @@ export const EligibilityPage: React.FC = () => {
   const handleBulkForceApproveIneligible = async () => {
     const ineligibles = projects.filter((p) => p.initial_eligibility === 'INELIGIBLE');
     if (ineligibles.length === 0) {
-      notify.info('Không có sinh viên nào ở trạng thái Không đủ điều kiện.');
+      setToast({ type: 'info', message: 'Không có sinh viên nào ở trạng thái Không đủ điều kiện.' });
       return;
     }
-    const ok = await confirmDialog(
-      `Bạn có chắc chắn muốn Force Approve đặc cách cho toàn bộ ${ineligibles.length} sinh viên không đủ điều kiện được làm đồ án tốt nghiệp?`,
-      {
-        title: 'Đặc cách hàng loạt (Force Approve)',
-        confirmText: `Đặc cách ${ineligibles.length} SV`,
-        contextNote: 'Các sinh viên sẽ được mở quyền tham gia Giai đoạn 5 của đợt đồ án.',
-      }
-    );
-    if (!ok) return;
+    if (!window.confirm(`Bạn có chắc chắn muốn Force Approve đặc cách cho toàn bộ ${ineligibles.length} sinh viên không đủ điều kiện được làm đồ án tốt nghiệp?`)) {
+      return;
+    }
     try {
       setSubmittingForce(true);
       for (const p of ineligibles) {
@@ -192,30 +193,23 @@ export const EligibilityPage: React.FC = () => {
           reason: 'Khoa phê duyệt đặc cách tập trung cho đợt đồ án',
         });
       }
-      notify.success(`Đã Force Approve thành công cho toàn bộ ${ineligibles.length} sinh viên!`);
+      setToast({
+        type: 'success',
+        message: `Đã Force Approve thành công cho toàn bộ ${ineligibles.length} sinh viên!`,
+      });
       fetchProjects();
     } catch (err: any) {
-      notifyError('Lỗi đặc cách hàng loạt', err);
+      setToast({
+        type: 'error',
+        message: 'Lỗi: ' + (err.response?.data?.detail || err.message),
+      });
     } finally {
       setSubmittingForce(false);
     }
   };
 
   const handleDisqualify = async (projId: number, regNo: string) => {
-    const reason = await promptDialog(
-      `Xác nhận loại sinh viên ${regNo} khỏi đợt đồ án hiện tại.`,
-      {
-        title: 'Loại sinh viên khỏi đợt đồ án',
-        label: 'Lý do loại sinh viên',
-        defaultValue: 'Không đủ điều kiện học vụ theo quy định',
-        placeholder: 'Nhập lý do chi tiết...',
-        required: true,
-        minLength: 3,
-        danger: true,
-        confirmText: 'Loại khỏi đợt',
-        contextNote: 'Sinh viên sẽ bị đánh dấu DISQUALIFIED và ngừng tiến trình đồ án.',
-      }
-    );
+    const reason = prompt('Nhập lý do loại sinh viên này khỏi đợt đồ án:', 'Không đủ điều kiện học vụ theo quy định');
     if (reason === null) return;
 
     try {
@@ -224,10 +218,10 @@ export const EligibilityPage: React.FC = () => {
         decision: 'DISQUALIFY',
         reason: reason.trim(),
       });
-      notify.info(`Đã loại sinh viên ${regNo} khỏi đợt đồ án.`);
+      setToast({ type: 'info', message: `Đã loại sinh viên ${regNo} khỏi đợt đồ án.` });
       fetchProjects();
     } catch (err: any) {
-      notifyError('Lỗi loại sinh viên', err);
+      setToast({ type: 'error', message: 'Lỗi: ' + (err.response?.data?.detail || err.message) });
     }
   };
 
@@ -258,13 +252,14 @@ export const EligibilityPage: React.FC = () => {
         payload.initial_eligibility = editEligibility;
       }
       await apiClient.patch(`/admin/projects/${targetId}/academic-record/`, payload);
-      notify.success(
-        `Đã cập nhật điểm học vụ cho SV ${formatFullName(editProject.student_name)} (${editProject.student_reg_no}).`
-      );
+      setToast({
+        type: 'success',
+        message: `Đã cập nhật điểm học vụ cho SV ${formatFullName(editProject.student_name)} (${editProject.student_reg_no}).`,
+      });
       setEditProject(null);
       fetchProjects();
     } catch (err: any) {
-      notifyError('Lỗi cập nhật học vụ', err);
+      setToast({ type: 'error', message: 'Lỗi cập nhật học vụ: ' + (err.response?.data?.detail || err.message) });
     } finally {
       setSavingAcademic(false);
     }
@@ -413,17 +408,7 @@ export const EligibilityPage: React.FC = () => {
                         </span>
                       </td>
                       <td className="font-bold text-center">{p.gpa_score !== null ? p.gpa_score : '—'}</td>
-                      <td
-                        className={`text-center font-bold ${
-                          (p.debt_credits || 0) >= 10
-                            ? 'text-red-600'
-                            : (p.debt_credits || 0) > 0
-                            ? 'text-amber-600'
-                            : 'text-emerald'
-                        }`}
-                      >
-                        {p.debt_credits || 0}
-                      </td>
+                      <td className="text-center font-bold text-red-600">{p.debt_credits || 0}</td>
                       <td>
                         <span className={`utc-elig-pill pill-${(p.initial_eligibility || 'pending').toLowerCase()}`}>
                           {p.initial_eligibility === 'ELIGIBLE'
@@ -507,30 +492,28 @@ export const EligibilityPage: React.FC = () => {
                 <button onClick={() => setShowImportModal(false)} className="utc-btn-close">✕</button>
               </div>
               <form onSubmit={handleImportEligibility}>
-                <div className="utc-modal-body">
-                  <div className="utc-form-group">
-                    <label>Chọn File Excel Điểm Tích Lũy:</label>
-                    <input
-                      type="file"
-                      accept=".xlsx, .xls"
-                      required
-                      onChange={(e) => setImportFile(e.target.files ? e.target.files[0] : null)}
-                      className="utc-input"
-                    />
-                    <small style={{ color: '#64748b', display: 'block', marginTop: '0.4rem' }}>
-                      File Excel chứa các cột: MSSV, Điểm tích lũy (GPA), Số tín chỉ nợ, Kết luận điều kiện.
-                    </small>
-                  </div>
-
-                  {importResult && (
-                    <div className="utc-alert-box">
-                      <strong>Kết quả rà soát:</strong>
-                      <div>Đã xử lý: {importResult.total_processed} sinh viên</div>
-                      <div style={{ color: '#059669' }}>Đủ điều kiện: {importResult.eligible_count}</div>
-                      <div style={{ color: '#d97706' }}>Không đủ điều kiện: {importResult.ineligible_count}</div>
-                    </div>
-                  )}
+                <div className="utc-form-group">
+                  <label>Chọn File Excel Điểm Tích Lũy:</label>
+                  <input
+                    type="file"
+                    accept=".xlsx, .xls"
+                    required
+                    onChange={(e) => setImportFile(e.target.files ? e.target.files[0] : null)}
+                    className="utc-input"
+                  />
+                  <small style={{ color: '#64748b', display: 'block', marginTop: '0.4rem' }}>
+                    File Excel chứa các cột: MSSV, Điểm tích lũy (GPA), Số tín chỉ nợ, Kết luận điều kiện.
+                  </small>
                 </div>
+
+                {importResult && (
+                  <div className="utc-alert-box">
+                    <strong>Kết quả rà soát:</strong>
+                    <div>Đã xử lý: {importResult.total_processed} sinh viên</div>
+                    <div style={{ color: '#059669' }}>Đủ điều kiện: {importResult.eligible_count}</div>
+                    <div style={{ color: '#d97706' }}>Không đủ điều kiện: {importResult.ineligible_count}</div>
+                  </div>
+                )}
 
                 <div className="utc-modal-foot">
                   <button type="button" onClick={() => setShowImportModal(false)} className="utc-btn-cancel">Đóng</button>
@@ -559,51 +542,49 @@ export const EligibilityPage: React.FC = () => {
                 </button>
               </div>
               <form onSubmit={handleForceApproveSubmit}>
-                <div className="utc-modal-body">
-                  <div className="utc-student-highlight-box">
-                    <div className="utc-sh-row">
-                      <span className="utc-sh-label">Sinh viên:</span>
-                      <strong className="utc-sh-val">{formatFullName(forceProject.student_name)}</strong>
-                      <span className="utc-badge-reg">MSSV: {forceProject.student_reg_no}</span>
-                      {forceProject.student_class && (
-                        <span className="utc-badge-class">Lớp: {forceProject.student_class}</span>
-                      )}
+                <div className="utc-student-highlight-box">
+                  <div className="utc-sh-row">
+                    <span className="utc-sh-label">Sinh viên:</span>
+                    <strong className="utc-sh-val">{formatFullName(forceProject.student_name)}</strong>
+                    <span className="utc-badge-reg">MSSV: {forceProject.student_reg_no}</span>
+                    {forceProject.student_class && (
+                      <span className="utc-badge-class">Lớp: {forceProject.student_class}</span>
+                    )}
+                  </div>
+                  <div className="utc-sh-metrics">
+                    <div className="utc-sh-metric">
+                      <span className="utc-metric-lbl">Điểm CPA tích lũy:</span>
+                      <strong className={`utc-metric-val ${forceProject.gpa_score !== null && forceProject.gpa_score < 2.0 ? 'text-red' : 'text-emerald'}`}>
+                        {forceProject.gpa_score !== null && forceProject.gpa_score !== undefined ? forceProject.gpa_score : 'Chưa cập nhật'}
+                      </strong>
                     </div>
-                    <div className="utc-sh-metrics">
-                      <div className="utc-sh-metric">
-                        <span className="utc-metric-lbl">Điểm CPA tích lũy:</span>
-                        <strong className={`utc-metric-val ${forceProject.gpa_score !== null && forceProject.gpa_score < 2.0 ? 'text-red' : 'text-emerald'}`}>
-                          {forceProject.gpa_score !== null && forceProject.gpa_score !== undefined ? forceProject.gpa_score : 'Chưa cập nhật'}
-                        </strong>
-                      </div>
-                      <div className="utc-sh-metric">
-                        <span className="utc-metric-lbl">Tín chỉ nợ:</span>
-                        <strong className={`utc-metric-val ${forceProject.debt_credits >= 10 ? 'text-red' : 'text-emerald'}`}>
-                          {forceProject.debt_credits || 0} TC
-                        </strong>
-                      </div>
-                    </div>
-                    <div className="utc-sh-reason">
-                      <span className="utc-sh-label">Lý do không đạt ban đầu:</span>
-                      <span className="utc-reason-text font-bold text-red">
-                        {getInitialIneligibilityReason(forceProject)}
-                      </span>
+                    <div className="utc-sh-metric">
+                      <span className="utc-metric-lbl">Tín chỉ nợ:</span>
+                      <strong className={`utc-metric-val ${forceProject.debt_credits >= 10 ? 'text-red' : 'text-emerald'}`}>
+                        {forceProject.debt_credits || 0} TC
+                      </strong>
                     </div>
                   </div>
+                  <div className="utc-sh-reason">
+                    <span className="utc-sh-label">Lý do không đạt ban đầu:</span>
+                    <span className="utc-reason-text font-bold text-red">
+                      {getInitialIneligibilityReason(forceProject)}
+                    </span>
+                  </div>
+                </div>
 
-                  <div className="utc-form-group" style={{ marginTop: '1rem' }}>
-                    <label htmlFor="forceReasonInput">Lý do Khoa chấp thuận đặc cách (Lưu hồ sơ kiểm toán):</label>
-                    <textarea
-                      id="forceReasonInput"
-                      rows={4}
-                      required
-                      disabled={submittingForce}
-                      placeholder="VD: Sinh viên đã có đơn cam kết trả nợ học phần trong kỳ phụ; Đã được phê duyệt giải trình đặc cách..."
-                      value={forceReason}
-                      onChange={(e) => setForceReason(e.target.value)}
-                      className="utc-input"
-                    />
-                  </div>
+                <div className="utc-form-group" style={{ marginTop: '1rem' }}>
+                  <label htmlFor="forceReasonInput">Lý do Khoa chấp thuận đặc cách (Lưu hồ sơ kiểm toán):</label>
+                  <textarea
+                    id="forceReasonInput"
+                    rows={4}
+                    required
+                    disabled={submittingForce}
+                    placeholder="VD: Sinh viên đã có đơn cam kết trả nợ học phần trong kỳ phụ; Đã được phê duyệt giải trình đặc cách..."
+                    value={forceReason}
+                    onChange={(e) => setForceReason(e.target.value)}
+                    className="utc-input"
+                  />
                 </div>
 
                 <div className="utc-modal-foot">
@@ -637,61 +618,59 @@ export const EligibilityPage: React.FC = () => {
                 <button onClick={() => setEditProject(null)} className="utc-btn-close">✕</button>
               </div>
               <form onSubmit={handleSaveAcademicEdit}>
-                <div className="utc-modal-body">
-                  <div style={{ marginBottom: '0.75rem', fontSize: '0.9rem', color: '#334155' }}>
-                    Sinh viên: <strong>{formatFullName(editProject.student_name)}</strong> ({editProject.student_reg_no})
-                  </div>
-                  <div className="utc-resp-grid-2">
-                    <div className="utc-form-group">
-                      <label>Điểm tích lũy (CPA / hệ 4.0):</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        max="4"
-                        value={editGpa}
-                        onChange={(e) => setEditGpa(e.target.value)}
-                        placeholder="VD: 2.85"
-                        className="utc-input"
-                      />
-                    </div>
-                    <div className="utc-form-group">
-                      <label>Số tín chỉ nợ:</label>
-                      <input
-                        type="number"
-                        min="0"
-                        max="200"
-                        required
-                        value={editDebtCredits}
-                        onChange={(e) => setEditDebtCredits(e.target.value)}
-                        className="utc-input"
-                      />
-                    </div>
-                  </div>
-                  <div className="utc-form-group" style={{ marginTop: '0.75rem' }}>
-                    <label>Kết luận điều kiện:</label>
-                    <select
-                      value={editEligibility}
-                      onChange={(e) => setEditEligibility(e.target.value)}
-                      className="utc-input"
-                    >
-                      <option value="AUTO">Tự động xét theo quy chế (Nợ &lt; 10 TC → Đủ ĐK)</option>
-                      <option value="ELIGIBLE">✅ Đủ Điều Kiện (ELIGIBLE)</option>
-                      <option value="INELIGIBLE">⚠️ Không Đủ Điều Kiện (INELIGIBLE)</option>
-                      <option value="FORCE_APPROVED">⭐ Đặc Cách (FORCE_APPROVED)</option>
-                      <option value="DISQUALIFIED">🚫 Loại khỏi đợt (DISQUALIFIED)</option>
-                    </select>
-                  </div>
-                  <div className="utc-form-group" style={{ marginTop: '0.75rem' }}>
-                    <label>Ghi chú / Lý do học vụ:</label>
-                    <textarea
-                      rows={3}
-                      value={editReason}
-                      onChange={(e) => setEditReason(e.target.value)}
-                      placeholder="Ghi chú rà soát học vụ..."
+                <div style={{ marginBottom: '0.75rem', fontSize: '0.9rem', color: '#334155' }}>
+                  Sinh viên: <strong>{formatFullName(editProject.student_name)}</strong> ({editProject.student_reg_no})
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div className="utc-form-group">
+                    <label>Điểm tích lũy (CPA / hệ 4.0):</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="4"
+                      value={editGpa}
+                      onChange={(e) => setEditGpa(e.target.value)}
+                      placeholder="VD: 2.85"
                       className="utc-input"
                     />
                   </div>
+                  <div className="utc-form-group">
+                    <label>Số tín chỉ nợ:</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="200"
+                      required
+                      value={editDebtCredits}
+                      onChange={(e) => setEditDebtCredits(e.target.value)}
+                      className="utc-input"
+                    />
+                  </div>
+                </div>
+                <div className="utc-form-group" style={{ marginTop: '0.75rem' }}>
+                  <label>Kết luận điều kiện:</label>
+                  <select
+                    value={editEligibility}
+                    onChange={(e) => setEditEligibility(e.target.value)}
+                    className="utc-input"
+                  >
+                    <option value="AUTO">Tự động xét theo quy chế (Nợ &lt; 10 TC → Đủ ĐK)</option>
+                    <option value="ELIGIBLE">✅ Đủ Điều Kiện (ELIGIBLE)</option>
+                    <option value="INELIGIBLE">⚠️ Không Đủ Điều Kiện (INELIGIBLE)</option>
+                    <option value="FORCE_APPROVED">⭐ Đặc Cách (FORCE_APPROVED)</option>
+                    <option value="DISQUALIFIED">🚫 Loại khỏi đợt (DISQUALIFIED)</option>
+                  </select>
+                </div>
+                <div className="utc-form-group" style={{ marginTop: '0.75rem' }}>
+                  <label>Ghi chú / Lý do học vụ:</label>
+                  <textarea
+                    rows={3}
+                    value={editReason}
+                    onChange={(e) => setEditReason(e.target.value)}
+                    placeholder="Ghi chú rà soát học vụ..."
+                    className="utc-input"
+                  />
                 </div>
                 <div className="utc-modal-foot">
                   <button type="button" disabled={savingAcademic} onClick={() => setEditProject(null)} className="utc-btn-cancel">Hủy</button>
@@ -700,6 +679,22 @@ export const EligibilityPage: React.FC = () => {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* TOAST NOTIFICATION CONTAINER */}
+        {toast && (
+          <div className="utc-toast-container">
+            <div className={`utc-toast-item ${toast.type}`}>
+              <span>{toast.message}</span>
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                className="utc-toast-close"
+              >
+                ✕
+              </button>
             </div>
           </div>
         )}

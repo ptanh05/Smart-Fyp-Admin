@@ -1,11 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { featuresApi } from '../../api/features';
-import { batchesApi, type AcademicBatch } from '../../api/batches';
-import { useDebounce } from '../../hooks/useDebounce';
 import type { ThesisArchiveRecord, ThesisArchiveListResponse } from '../../types';
-import { notify, notifyError, confirmDialog } from '../../utils/notify';
-import './ThesisArchivePage.css';
 
 const VisibilityBadge: React.FC<{ v: string; isEmbargoed?: boolean }> = ({ v, isEmbargoed }) => {
   const styles: Record<string, { bg: string; color: string; label: string }> = {
@@ -53,27 +49,21 @@ const EmbargoDialog: React.FC<EmbargoDialogProps> = ({ record, onClose, onSaved 
   };
 
   const handleLift = async () => {
-    const ok = await confirmDialog('Xác nhận gỡ embargo? Bản ghi sẽ chuyển về Công khai.', {
-      title: 'Gỡ chế độ Embargo',
-      confirmText: 'Gỡ Embargo',
-    });
-    if (!ok) return;
+    if (!window.confirm('Xác nhận gỡ embargo? Bản ghi sẽ chuyển về Công khai.')) return;
     setSaving(true);
     try {
       const updated = await featuresApi.liftEmbargo(record.id);
-      notify.success('Đã gỡ embargo thành công. Bản ghi đã chuyển về Công khai.');
       onSaved(updated);
-    } catch (e: any) {
+    } catch {
       setErr('Lỗi gỡ embargo.');
-      notifyError('Lỗi gỡ embargo', e);
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="utc-embargo-modal-backdrop">
-      <div className="utc-embargo-modal-card">
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+      <div style={{ background: '#fff', borderRadius: 12, padding: 28, maxWidth: 500, width: '100%', boxShadow: '0 20px 60px rgba(0,0,0,0.25)' }}>
         <h3 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: 16, color: '#1e293b' }}>
           Quản lý Embargo — {record.title.slice(0, 60)}...
         </h3>
@@ -88,7 +78,7 @@ const EmbargoDialog: React.FC<EmbargoDialogProps> = ({ record, onClose, onSaved 
             style={{ width: '100%', padding: '8px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.86rem', boxSizing: 'border-box', resize: 'vertical' }}
           />
         </div>
-        <div className="utc-resp-grid-2" style={{ gap: 12, marginBottom: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
           <div>
             <label style={{ fontSize: '0.82rem', fontWeight: 600, color: '#475569', display: 'block', marginBottom: 4 }}>Hạn đến ngày (tùy chọn)</label>
             <input
@@ -148,24 +138,18 @@ export const ThesisArchivePage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [keyword, setKeyword] = useState('');
-  const debouncedKeyword = useDebounce(keyword, 350);
   const [visibility, setVisibility] = useState('');
   const [embargoActive, setEmbargoActive] = useState('');
-  const [batchId, setBatchId] = useState('');
-  const [batches, setBatches] = useState<AcademicBatch[]>([]);
+  const [batchId] = useState('');
   const [page, setPage] = useState(1);
   const [embargoRecord, setEmbargoRecord] = useState<ThesisArchiveRecord | null>(null);
-
-  useEffect(() => {
-    batchesApi.getBatches().then((list) => setBatches(Array.isArray(list) ? list : [])).catch(() => setBatches([]));
-  }, []);
 
   const fetchArchive = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const params: Record<string, string | number | boolean> = { page };
-      if (debouncedKeyword) params.keyword = debouncedKeyword;
+      if (keyword) params.keyword = keyword;
       if (visibility) params.visibility = visibility;
       if (embargoActive) params.embargo_active = embargoActive === 'true';
       if (batchId) params.batch_id = batchId;
@@ -176,7 +160,7 @@ export const ThesisArchivePage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [debouncedKeyword, visibility, embargoActive, batchId, page]);
+  }, [keyword, visibility, embargoActive, batchId, page]);
 
   useEffect(() => { fetchArchive(); }, [fetchArchive]);
 
@@ -190,11 +174,11 @@ export const ThesisArchivePage: React.FC = () => {
     }
   };
 
-  const totalPages = listData ? Math.max(1, Math.ceil(listData.count / (listData.page_size || 20))) : 1;
+  const totalPages = listData ? Math.ceil(listData.count / (listData.page_size || 20)) : 1;
 
   return (
     <AdminLayout>
-      <div className="utc-admin-portal utc-archive-portal">
+      <div className="utc-admin-portal">
         <h2 style={{ fontSize: '1.4rem', fontWeight: 700, marginBottom: 20 }}>Kho Lưu Trữ Đồ Án (Thesis Archive)</h2>
 
         {/* Filters */}
@@ -215,18 +199,6 @@ export const ThesisArchivePage: React.FC = () => {
             <option value="PUBLIC">Công khai</option>
             <option value="INTERNAL">Nội bộ</option>
             <option value="EMBARGOED">Embargo</option>
-          </select>
-          <select
-            value={batchId}
-            onChange={(e) => { setBatchId(e.target.value); setPage(1); }}
-            style={{ padding: '7px 12px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.86rem' }}
-          >
-            <option value="">-- Tất cả đợt ĐATN --</option>
-            {batches.map((b) => (
-              <option key={b.id} value={String(b.id)}>
-                {b.batch_code} - {b.batch_name}
-              </option>
-            ))}
           </select>
           <select
             value={embargoActive}
@@ -318,7 +290,7 @@ export const ThesisArchivePage: React.FC = () => {
                 <button
                   disabled={page <= 1}
                   onClick={() => setPage((p) => p - 1)}
-                  className="utc-archive-pagination-btn"
+                  style={{ padding: '5px 14px', borderRadius: 6, border: '1px solid #e2e8f0', cursor: 'pointer', background: page <= 1 ? '#f8fafc' : '#fff' }}
                 >
                   Trước
                 </button>
@@ -328,7 +300,7 @@ export const ThesisArchivePage: React.FC = () => {
                 <button
                   disabled={page >= totalPages}
                   onClick={() => setPage((p) => p + 1)}
-                  className="utc-archive-pagination-btn"
+                  style={{ padding: '5px 14px', borderRadius: 6, border: '1px solid #e2e8f0', cursor: 'pointer', background: page >= totalPages ? '#f8fafc' : '#fff' }}
                 >
                   Tiếp
                 </button>

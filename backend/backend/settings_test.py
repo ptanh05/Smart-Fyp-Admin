@@ -25,7 +25,3 @@ CACHES = {
         'LOCATION': 'test-cache',
     }
 }
-
-DEBUG = True
-IS_TESTING = True
-ADMIN_REGISTRATION_SECRET = 'utc-test-only-admin-secret-2026'

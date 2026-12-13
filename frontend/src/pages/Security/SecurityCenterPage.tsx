@@ -2,8 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { securityApi, SecurityPolicyItem, SecuritySessionItem } from '../../api/security';
 import { AdminSecurityMetrics } from '../../types';
-import { notify, notifyError, confirmDialog } from '../../utils/notify';
-import './SecurityCenterPage.css';
 
 export const SecurityCenterPage: React.FC = () => {
   const [data, setData] = useState<(AdminSecurityMetrics & {
@@ -46,24 +44,15 @@ export const SecurityCenterPage: React.FC = () => {
     const label = revokeAll
       ? `Thu hồi TẤT CẢ phiên đang hoạt động của '${session.username}'?`
       : `Thu hồi phiên đăng nhập #${session.id} của '${session.username}' (${session.portal})?`;
-    const ok = await confirmDialog(label, {
-      title: revokeAll ? 'Thu hồi toàn bộ phiên đăng nhập' : 'Thu hồi phiên đăng nhập',
-      confirmText: 'Thu hồi phiên',
-      danger: true,
-    });
-    if (!ok) return;
+    if (!confirm(label)) return;
     try {
       setRevokingId(session.id);
       setNotice(null);
       const res = await securityApi.revokeSession(session.id, 'Thu hồi từ Security Center', revokeAll);
-      const msg = res?.message || 'Đã thu hồi phiên thành công!';
-      setNotice({ type: 'success', text: msg });
-      notify.success(msg);
+      setNotice({ type: 'success', text: res?.message || 'Đã thu hồi phiên thành công!' });
       await loadData();
     } catch (err: any) {
-      const msg = err.response?.data?.detail || 'Lỗi thu hồi phiên.';
-      setNotice({ type: 'error', text: msg });
-      notifyError('Lỗi thu hồi phiên', err);
+      setNotice({ type: 'error', text: err.response?.data?.detail || 'Lỗi thu hồi phiên.' });
     } finally {
       setRevokingId(null);
     }
@@ -107,8 +96,8 @@ export const SecurityCenterPage: React.FC = () => {
 
   return (
     <AdminLayout>
-      <div className="utc-admin-portal sec-page">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+      <div style={{ padding: '1.5rem', maxWidth: '1400px', margin: '0 auto' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
           <div>
             <h2 style={{ margin: 0, color: '#0f172a', fontSize: '1.45rem' }}>🛡️ Trung Tâm Bảo Mật & Phiên Đăng Nhập</h2>
             <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '0.9rem' }}>
@@ -314,14 +303,14 @@ export const SecurityCenterPage: React.FC = () => {
         )}
 
         {activeTab === 'policies' && (
-          <form onSubmit={handleSavePolicies} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '1.25rem', maxWidth: '820px', width: '100%' }}>
+          <form onSubmit={handleSavePolicies} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '1.25rem', maxWidth: '820px' }}>
             <h4 style={{ margin: '0 0 0.5rem 0', color: '#0f172a' }}>Cấu hình chính sách bảo mật động</h4>
             <p style={{ margin: '0 0 1rem 0', fontSize: '0.85rem', color: '#64748b' }}>
               Thay đổi tại đây được lưu trong CSDL dùng chung và áp dụng ngay cho luồng đăng nhập của Cổng Quản trị lẫn Cổng Sinh viên / Giảng viên.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
               {policies.map((p) => (
-                <div key={p.policy_key} className="utc-resp-grid-policy" style={{ padding: '0.85rem', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div key={p.policy_key} style={{ padding: '0.85rem', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'grid', gridTemplateColumns: '1fr 180px', gap: '1rem', alignItems: 'center' }}>
                   <div>
                     <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.92rem' }}>{p.label}</div>
                     <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '2px' }}>{p.description}</div>

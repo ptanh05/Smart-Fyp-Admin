@@ -3,7 +3,6 @@ import { PopOnChange } from '../../utils/motion';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
 import { formatFullName } from '../../utils/nameHelper';
-import { notify, notifyError, confirmDialog } from '../../utils/notify';
 import './TopicApprovalPage.css';
 
 interface ProjectTopic {
@@ -52,6 +51,14 @@ export const TopicApprovalPage: React.FC = () => {
     regNo?: string;
   } | null>(null);
 
+  // Toast Notification
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+
+  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 4000);
+  };
+
   const QUICK_FEEDBACK_TEMPLATES = [
     '✅ Đề tài đạt chuẩn, nội dung và phạm vi phù hợp với mục tiêu ĐATN Khoa CNTT.',
     '⚠️ Đề tài có phạm vi quá rộng, GV & SV cần thu hẹp phạm vi và tập trung vào chức năng cốt lõi.',
@@ -71,13 +78,10 @@ export const TopicApprovalPage: React.FC = () => {
         setSelectedBatchId(found.id);
       } else if (list.length > 0 && !selectedBatchId) {
         setSelectedBatchId(list[0].id);
-      } else if (list.length === 0) {
-        setLoading(false);
       }
     } catch (err) {
       console.error(err);
       setBatches([]);
-      setLoading(false);
     }
   };
 
@@ -114,12 +118,12 @@ export const TopicApprovalPage: React.FC = () => {
     const hasRealTitle = isOffered ? !!rawTitle : (!!rawTitle && !isDummyTitle);
 
     if (!hasRealTitle && !isOffered) {
-      notify.error('Sinh viên chưa đăng ký đề tài chính thức, Khoa chưa thể phê duyệt!');
+      showToast('Sinh viên chưa đăng ký đề tài chính thức, Khoa chưa thể phê duyệt!', 'error');
       return;
     }
 
     if (!isOffered && proj.topic_review_status !== 'GV_CONFIRMED') {
-      notify.error('GVHD chưa duyệt và gửi đề tài lên Khoa, Khoa chưa thể phê duyệt!');
+      showToast('GVHD chưa duyệt và gửi đề tài lên Khoa, Khoa chưa thể phê duyệt!', 'error');
       return;
     }
 
@@ -127,21 +131,17 @@ export const TopicApprovalPage: React.FC = () => {
       ? `Khoa xác nhận CHẤP THUẬN đề tài gợi ý:\n"${proj.topic_title_vi}"\nGVHD: ${proj.supervisor_name}?\n\nSau khi duyệt, sinh viên trong đợt có thể đăng ký đề tài này.`
       : `Khoa xác nhận PHÊ DUYỆT đề tài:\n"${proj.topic_title_vi}"\nSinh viên: ${proj.student_name} (${proj.student_reg_no})?`;
 
-    const ok = await confirmDialog(confirmMsg, {
-      title: isOffered ? 'Chấp thuận đề tài gợi ý' : 'Phê duyệt đề tài ĐATN',
-      confirmText: 'Phê duyệt',
-    });
-    if (!ok) return;
+    if (!confirm(confirmMsg)) return;
 
     try {
       await apiClient.patch(`/admin/projects/${proj.id}/topic-approval/`, {
         decision: 'APPROVE',
         notes: '',
       });
-      notify.success('Đã phê duyệt đề tài thành công!');
+      showToast('Đã phê duyệt đề tài thành công!', 'success');
       fetchProjects();
     } catch (err: any) {
-      notifyError('Lỗi phê duyệt đề tài', err);
+      showToast('Lỗi phê duyệt: ' + (err.response?.data?.detail || err.message), 'error');
     }
   };
 
@@ -154,8 +154,6 @@ export const TopicApprovalPage: React.FC = () => {
     const hasRealTitle = isOffered ? !!rawTitle : (!!rawTitle && !isDummy);
 
     if (!hasRealTitle && !isOffered) {
-      setEvalDecision('REQUEST_REVISION');
-    } else if (!isOffered && proj.topic_review_status !== 'GV_CONFIRMED' && proj.topic_review_status !== 'APPROVED') {
       setEvalDecision('REQUEST_REVISION');
     } else if (proj.topic_review_status === 'REVISION_REQUIRED') {
       setEvalDecision('REQUEST_REVISION');
@@ -176,19 +174,12 @@ export const TopicApprovalPage: React.FC = () => {
     const modalHasRealTitle = isModalOffered ? !!modalRawTitle : (!!modalRawTitle && !isModalDummy);
 
     if (evalDecision === 'APPROVE' && !modalHasRealTitle && !isModalOffered) {
-      notify.warning(
-        'Sinh viên chưa đăng ký tên đề tài chính thức. Khoa không thể Phê duyệt! Vui lòng chọn "Yêu cầu chỉnh sửa lại" để gửi phản hồi nhắc nhở sinh viên.'
-      );
-      return;
-    }
-
-    if (evalDecision === 'APPROVE' && !isModalOffered && selectedProject.topic_review_status !== 'GV_CONFIRMED' && selectedProject.topic_review_status !== 'APPROVED') {
-      notify.warning('GVHD chưa duyệt và gửi đề tài lên Khoa (yêu cầu trạng thái GV_CONFIRMED). Khoa chưa thể phê duyệt!');
+      alert('Sinh viên chưa đăng ký tên đề tài chính thức. Khoa không thể Phê duyệt! Vui lòng chọn "Yêu cầu chỉnh sửa lại" để gửi phản hồi nhắc nhở sinh viên.');
       return;
     }
 
     if (evalDecision !== 'APPROVE' && !evalNotes.trim()) {
-      notify.warning('Vui lòng nhập nội dung góp ý hoặc lý do yêu cầu chỉnh sửa/từ chối để phản hồi cho Giảng viên.');
+      alert('Vui lòng nhập nội dung góp ý hoặc lý do yêu cầu chỉnh sửa/từ chối để phản hồi cho Giảng viên.');
       return;
     }
 
@@ -198,11 +189,11 @@ export const TopicApprovalPage: React.FC = () => {
         decision: evalDecision,
         notes: evalNotes.trim(),
       });
-      notify.success('Đã lưu kết quả thẩm định và gửi phản hồi thành công!');
+      showToast('Đã lưu kết quả thẩm định và gửi phản hồi thành công!', 'success');
       setSelectedProject(null);
       fetchProjects();
     } catch (err: any) {
-      notifyError('Lỗi gửi kết quả thẩm định', err);
+      showToast('Lỗi gửi kết quả thẩm định: ' + (err.response?.data?.detail || err.message), 'error');
     } finally {
       setSubmittingEval(false);
     }
@@ -221,54 +212,24 @@ export const TopicApprovalPage: React.FC = () => {
       a.href = url;
       a.download = regNo ? `Phieu_giao_de_tai_${regNo}.docx` : `Phieu_de_tai_goi_y_${projId}.docx`;
       a.click();
-      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+      window.URL.revokeObjectURL(url);
     } catch (err) {
-      notifyError('Lỗi tải phiếu giao đề tài Word', err);
+      showToast('Lỗi tải phiếu giao đề tài Word!', 'error');
     }
   };
 
-  const closePreviewDocument = () => {
-    setPreviewDocument((prev) => {
-      if (prev?.url?.startsWith('blob:')) {
-        window.URL.revokeObjectURL(prev.url);
-      }
-      return null;
-    });
-  };
-
-  const handlePreviewOutline = async (proj: ProjectTopic) => {
-    const rawUrl = proj.outline_file_url || (proj.outline_pdf_path ? `/media/${proj.outline_pdf_path.replace(/^\/+/, '')}` : '');
-    if (!rawUrl) {
-      notify.info('Sinh viên chưa tải lên tệp đề cương PDF!');
+  const handlePreviewOutline = (proj: ProjectTopic) => {
+    const fileUrl = proj.outline_file_url || (proj.outline_pdf_path ? `/media/${proj.outline_pdf_path}` : '');
+    if (!fileUrl) {
+      showToast('Sinh viên chưa tải lên tệp đề cương PDF!', 'info');
       return;
     }
-    try {
-      const normalizedUrl = rawUrl.startsWith('http') || rawUrl.startsWith('/media/')
-        ? rawUrl
-        : `/media/${rawUrl.replace(/^\/+/, '')}`;
-      const res = await apiClient.get(normalizedUrl, {
-        baseURL: normalizedUrl.startsWith('http') ? undefined : '',
-        responseType: 'blob',
-      });
-      const contentType = typeof res.headers['content-type'] === 'string' && res.headers['content-type']
-        ? res.headers['content-type']
-        : 'application/pdf';
-      const blob = new Blob([res.data], { type: contentType });
-      const blobUrl = window.URL.createObjectURL(blob);
-      setPreviewDocument((prev) => {
-        if (prev?.url?.startsWith('blob:')) {
-          window.URL.revokeObjectURL(prev.url);
-        }
-        return {
-          url: blobUrl,
-          title: proj.topic_title_vi,
-          studentName: proj.student_name,
-          regNo: proj.student_reg_no,
-        };
-      });
-    } catch (err: any) {
-      notifyError('Không thể tải tệp đề cương PDF', err);
-    }
+    setPreviewDocument({
+      url: fileUrl,
+      title: proj.topic_title_vi,
+      studentName: proj.student_name,
+      regNo: proj.student_reg_no,
+    });
   };
 
   // Reset all filters
@@ -331,6 +292,17 @@ export const TopicApprovalPage: React.FC = () => {
   return (
     <AdminLayout>
       <div className="utc-topics-portal">
+        {/* Toast Notification */}
+        {toast && (
+          <div className={`utc-toast utc-toast-${toast.type}`}>
+            <span className="utc-toast-icon">
+              {toast.type === 'success' ? '✓' : toast.type === 'error' ? '✕' : 'ℹ'}
+            </span>
+            <span className="utc-toast-message">{toast.message}</span>
+            <button className="utc-toast-close" onClick={() => setToast(null)}>✕</button>
+          </div>
+        )}
+
         {/* Header Bar */}
         <div className="utc-topics-header-bar">
           <div className="utc-topics-header-info">
@@ -899,30 +871,16 @@ export const TopicApprovalPage: React.FC = () => {
                     1. Quyết định thẩm định của Hội đồng Khoa:
                   </label>
                   <div className="utc-decision-cards">
-                    {(() => {
-                      const isModalOffered = !selectedProject.student || !selectedProject.student_reg_no;
-                      const canApproveModal = isModalOffered || selectedProject.topic_review_status === 'GV_CONFIRMED' || selectedProject.topic_review_status === 'APPROVED';
-                      return (
                     <div
                       className={`utc-decision-card card-approve ${evalDecision === 'APPROVE' ? 'selected' : ''}`}
-                      style={!canApproveModal ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
-                      title={!canApproveModal ? 'GVHD chưa xác nhận đề tài (GV_CONFIRMED), chưa thể phê duyệt.' : undefined}
-                      onClick={() => {
-                        if (!canApproveModal) {
-                          notify.warning('GVHD chưa duyệt và gửi đề tài lên Khoa (GV_CONFIRMED).');
-                          return;
-                        }
-                        setEvalDecision('APPROVE');
-                      }}
+                      onClick={() => setEvalDecision('APPROVE')}
                     >
                       <div className="decision-radio-icon">🟢</div>
                       <div>
                         <strong>Chấp thuận (Phê duyệt chính thức)</strong>
-                        <p>{canApproveModal ? 'Đề tài và đề cương đạt chuẩn. Mở quyền nộp báo cáo và sinh biểu mẫu đề cương chuẩn.' : 'Đang chờ GVHD xác nhận (GV_CONFIRMED) trước khi Khoa phê duyệt.'}</p>
+                        <p>Đề tài và đề cương đạt chuẩn. Mở quyền nộp báo cáo và sinh biểu mẫu đề cương chuẩn.</p>
                       </div>
                     </div>
-                      );
-                    })()}
 
                     <div
                       className={`utc-decision-card card-revision ${evalDecision === 'REQUEST_REVISION' ? 'selected' : ''}`}
@@ -1026,7 +984,7 @@ export const TopicApprovalPage: React.FC = () => {
          * MODAL: DOCUMENT PREVIEW (XEM FILE ĐỀ CƯƠNG PDF TRỰC TIẾP)
          * ============================================================================== */}
         {previewDocument && (
-          <div className="utc-modal-backdrop" onClick={closePreviewDocument}>
+          <div className="utc-modal-backdrop" onClick={() => setPreviewDocument(null)}>
             <div className="utc-modal-card utc-preview-modal" onClick={(e) => e.stopPropagation()}>
               <div className="utc-modal-head">
                 <div className="utc-modal-head-title">
@@ -1050,7 +1008,7 @@ export const TopicApprovalPage: React.FC = () => {
                   >
                     ↗ Mở tab mới
                   </a>
-                  <button onClick={closePreviewDocument} className="utc-btn-close">
+                  <button onClick={() => setPreviewDocument(null)} className="utc-btn-close">
                     ✕
                   </button>
                 </div>
@@ -1067,14 +1025,14 @@ export const TopicApprovalPage: React.FC = () => {
               <div className="utc-modal-foot">
                 <button
                   type="button"
-                  onClick={closePreviewDocument}
+                  onClick={() => setPreviewDocument(null)}
                   className="utc-btn-cancel"
                 >
                   Đóng bản xem trước
                 </button>
                 <a
                   href={previewDocument.url}
-                  download={`De_cuong_${previewDocument.regNo || 'DATN'}.pdf`}
+                  download
                   className="utc-btn-download-pdf"
                 >
                   ⬇ Tải File PDF Về Máy
