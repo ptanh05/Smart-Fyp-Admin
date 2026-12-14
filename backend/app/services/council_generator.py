@@ -605,21 +605,21 @@ class CouncilGeneratorEngine:
                 for proj in council_projects:
                     gvhd_id = proj.supervisor_id
 
-                    # 1. Ưu tiên GVPB ngoài hội đồng (không phải GVHD)
+                    # 1. Ưu tiên GVPB nằm TRONG 5 thành viên Hội đồng (khác GVHD, ưu tiên không phải Chủ tịch)
+                    inside = [s for s in inside_candidates if s.id != gvhd_id]
+                    inside.sort(key=lambda s: (1 if s.id == chair_sup_id else 0, reviewer_load.get(s.id, 0)))
+
+                    # 2. Fallback: GVPB ngoài hội đồng (chỉ khi trong hội đồng không còn ai hợp lệ)
                     outside = [
                         s for s in supervisors
                         if s.id not in council_sup_ids and s.id != gvhd_id
                     ]
                     outside.sort(key=lambda s: reviewer_load.get(s.id, 0))
 
-                    # 2. Fallback: trong hội đồng (không phải GVHD, ưu tiên không phải Chủ tịch)
-                    inside = [s for s in inside_candidates if s.id != gvhd_id]
-                    inside.sort(key=lambda s: (1 if s.id == chair_sup_id else 0, reviewer_load.get(s.id, 0)))
-
-                    if outside:
-                        chosen = outside[0]
-                    elif inside:
+                    if inside:
                         chosen = inside[0]
+                    elif outside:
+                        chosen = outside[0]
                     else:
                         conflicts.append({
                             "project_id": proj.id,

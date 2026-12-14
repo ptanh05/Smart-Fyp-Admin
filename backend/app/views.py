@@ -3259,16 +3259,41 @@ class FinalizeCouncilScoresAPIView(APIView):
                 summary.reviewer_score if summary else None
             )
 
-            live_scores = list(CouncilLiveScore.objects.filter(project=proj))
+            live_scores = list(
+                CouncilLiveScore.objects.filter(project=proj).select_related("member__supervisor")
+            )
             scored_member_ids = {s.member_id for s in live_scores}
 
-            excluded_sup_ids = {
-                sid for sid in (proj.supervisor_id, proj.reviewer_id) if sid is not None
-            }
-            eligible_members = [
-                m for m in council_members
-                if m.supervisor_id is None or m.supervisor_id not in excluded_sup_ids
-            ]
+            def _is_proj_sup(member_obj):
+                if not member_obj or not proj.supervisor_id:
+                    return False
+                if member_obj.supervisor_id == proj.supervisor_id:
+                    return True
+                if proj.supervisor and member_obj.user_id and member_obj.user_id == proj.supervisor.user_id:
+                    return True
+                return False
+
+            def _is_proj_rev(member_obj):
+                if not member_obj or not proj.reviewer_id:
+                    return False
+                if member_obj.supervisor_id == proj.reviewer_id:
+                    return True
+                if proj.reviewer and member_obj.user_id and member_obj.user_id == proj.reviewer.user_id:
+                    return True
+                return False
+
+            # Chỉ loại trừ GVHD khỏi tập thành viên chấm; GVPB nằm trong Hội đồng vẫn chấm bình thường (đủ 5/5)
+            eligible_members = [m for m in council_members if not _is_proj_sup(m)]
+
+            # Nếu project.reviewer_score còn trống nhưng thành viên GVPB trong HĐ đã chấm phiếu -> tự đồng bộ
+            reviewer_live_scores = [s for s in live_scores if not _is_proj_sup(s.member) and _is_proj_rev(s.member)]
+            if rev_score is None and reviewer_live_scores:
+                rev_score = reviewer_live_scores[-1].total_score
+
+            # TB Hội đồng (50%) tính trên các thành viên còn lại (tách riêng phiếu GVPB làm Điểm GVPB 20%)
+            avg_live_scores = [s for s in live_scores if not _is_proj_sup(s.member) and not _is_proj_rev(s.member)]
+            if not avg_live_scores:
+                avg_live_scores = [s for s in live_scores if not _is_proj_sup(s.member)]
 
             missing_reasons = []
             if sup_score is None:
@@ -3285,7 +3310,7 @@ class FinalizeCouncilScoresAPIView(APIView):
                         f"thiếu điểm chấm Hội đồng ({scored_cnt}/{len(eligible_members)} thành viên)"
                     )
             else:
-                if not live_scores and not has_summary_council_avg:
+                if not avg_live_scores and not has_summary_council_avg:
                     missing_reasons.append("thiếu điểm chấm Hội đồng")
 
             if missing_reasons:
@@ -3299,8 +3324,8 @@ class FinalizeCouncilScoresAPIView(APIView):
                     "reason": ", ".join(missing_reasons),
                 })
             else:
-                if live_scores:
-                    council_avg = round(sum(s.total_score for s in live_scores) / len(live_scores), 2)
+                if avg_live_scores:
+                    council_avg = round(sum(s.total_score for s in avg_live_scores) / len(avg_live_scores), 2)
                 else:
                     council_avg = summary.council_avg_score
                 project_score_cache[proj.id] = (sup_score, rev_score, council_avg)
@@ -3353,6 +3378,9 @@ class FinalizeCouncilScoresAPIView(APIView):
                 summary.supervisor_score = sup_score
                 summary.reviewer_score = rev_score
                 summary.council_avg_score = council_avg
+                if proj.reviewer_score is None and rev_score is not None:
+                    proj.reviewer_score = rev_score
+                    proj.save(update_fields=["reviewer_score"])
                 summary.calculate_and_save(policy=policy)
                 summary.is_finalized = True
                 summary.save(update_fields=["is_finalized"])
@@ -3585,10 +3613,32 @@ class AcademicStaffFinalGradesAPIView(APIView):
             if not summary and (p.supervisor_score is not None or p.reviewer_score is not None):
                 summary, _ = FinalGradeSummary.objects.get_or_create(project=p)
                 summary.supervisor_score = p.supervisor_score
-                summary.reviewer_score = p.reviewer_score
-                scores = list(CouncilLiveScore.objects.filter(project=p))
-                if scores:
-                    summary.council_avg_score = round(sum(s.total_score for s in scores) / len(scores), 2)
+                scores = list(CouncilLiveScore.objects.filter(project=p).select_related("member__supervisor"))
+                rev_scores = [
+                    s for s in scores
+                    if p.reviewer_id and (
+                        s.member.supervisor_id == p.reviewer_id
+                        or (p.reviewer and s.member.user_id == p.reviewer.user_id)
+                    )
+                ]
+                summary.reviewer_score = (
+                    p.reviewer_score
+                    if p.reviewer_score is not None
+                    else (rev_scores[-1].total_score if rev_scores else None)
+                )
+                avg_scores = [
+                    s for s in scores
+                    if not (
+                        p.supervisor_id and (
+                            s.member.supervisor_id == p.supervisor_id
+                            or (p.supervisor and s.member.user_id == p.supervisor.user_id)
+                        )
+                    ) and s not in rev_scores
+                ]
+                if not avg_scores:
+                    avg_scores = scores
+                if avg_scores:
+                    summary.council_avg_score = round(sum(s.total_score for s in avg_scores) / len(avg_scores), 2)
                 summary.calculate_and_save()
 
             if is_deferred:

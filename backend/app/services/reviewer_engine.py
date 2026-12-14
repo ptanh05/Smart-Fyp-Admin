@@ -161,25 +161,30 @@ class ReviewerAndCouncilAllocationEngine:
             for c in councils:
                 c_projects = council_assigned_projects[c.id]
                 candidates = council_reviewers[c.id]
-                council_sup_ids = set(
-                    CM.objects.filter(council=c, supervisor__isnull=False).values_list("supervisor_id", flat=True)
+                council_members_list = list(CM.objects.filter(council=c, supervisor__isnull=False))
+                council_sup_ids = {m.supervisor_id for m in council_members_list if m.supervisor_id}
+                chair_sup_id = next(
+                    (m.supervisor_id for m in council_members_list if m.role == "CHAIR" and m.supervisor_id),
+                    None,
                 )
 
                 for proj in c_projects:
-                    # 1) Ưu tiên GVPB ngoài hội đồng (tránh xung đột lợi ích trong hội đồng)
-                    external_valid = [
-                        rev for rev in all_batch_sups
-                        if rev.id != proj.supervisor_id and rev.id not in council_sup_ids
-                    ]
-                    if external_valid:
-                        external_valid.sort(key=lambda rev: reviewer_load.get(rev.id, 0))
-                        chosen_rev = external_valid[0]
+                    # 1) Ưu tiên GVPB nằm TRONG 5 thành viên Hội đồng (khác GVHD, ưu tiên không phải Chủ tịch)
+                    valid_revs = [rev for rev in candidates if rev.id != proj.supervisor_id]
+                    if valid_revs:
+                        valid_revs.sort(
+                            key=lambda rev: (1 if rev.id == chair_sup_id else 0, reviewer_load.get(rev.id, 0))
+                        )
+                        chosen_rev = valid_revs[0]
                     else:
-                        valid_revs = [rev for rev in candidates if rev.id != proj.supervisor_id]
-
-                        if valid_revs:
-                            valid_revs.sort(key=lambda rev: reviewer_load.get(rev.id, 0))
-                            chosen_rev = valid_revs[0]
+                        # 2) Fallback: GVPB ngoài hội đồng (chỉ khi trong hội đồng không còn ứng viên hợp lệ)
+                        external_valid = [
+                            rev for rev in all_batch_sups
+                            if rev.id != proj.supervisor_id and rev.id not in council_sup_ids
+                        ]
+                        if external_valid:
+                            external_valid.sort(key=lambda rev: reviewer_load.get(rev.id, 0))
+                            chosen_rev = external_valid[0]
                         else:
                             chosen_rev = None
 

@@ -349,10 +349,32 @@ class DocumentGenerationService:
             if not summary:
                 summary, _ = FinalGradeSummary.objects.get_or_create(project=proj)
                 summary.supervisor_score = proj.supervisor_score
-                summary.reviewer_score = proj.reviewer_score
-                scores = list(CouncilLiveScore.objects.filter(project=proj))
-                if scores:
-                    summary.council_avg_score = round(sum(s.total_score for s in scores) / len(scores), 2)
+                scores = list(CouncilLiveScore.objects.filter(project=proj).select_related("member__supervisor"))
+                rev_scores = [
+                    s for s in scores
+                    if proj.reviewer_id and (
+                        s.member.supervisor_id == proj.reviewer_id
+                        or (proj.reviewer and s.member.user_id == proj.reviewer.user_id)
+                    )
+                ]
+                summary.reviewer_score = (
+                    proj.reviewer_score
+                    if proj.reviewer_score is not None
+                    else (rev_scores[-1].total_score if rev_scores else None)
+                )
+                avg_scores = [
+                    s for s in scores
+                    if not (
+                        proj.supervisor_id and (
+                            s.member.supervisor_id == proj.supervisor_id
+                            or (proj.supervisor and s.member.user_id == proj.supervisor.user_id)
+                        )
+                    ) and s not in rev_scores
+                ]
+                if not avg_scores:
+                    avg_scores = scores
+                if avg_scores:
+                    summary.council_avg_score = round(sum(s.total_score for s in avg_scores) / len(avg_scores), 2)
                 summary.calculate_and_save()
 
             row_data = [
@@ -576,10 +598,32 @@ class DocumentGenerationService:
                 if not summary and (proj.supervisor_score is not None or proj.reviewer_score is not None):
                     summary, _ = FinalGradeSummary.objects.get_or_create(project=proj)
                     summary.supervisor_score = proj.supervisor_score
-                    summary.reviewer_score = proj.reviewer_score
-                    scores = list(CouncilLiveScore.objects.filter(project=proj))
-                    if scores:
-                        summary.council_avg_score = round(sum(s.total_score for s in scores) / len(scores), 2)
+                    scores = list(CouncilLiveScore.objects.filter(project=proj).select_related("member__supervisor"))
+                    rev_scores = [
+                        s for s in scores
+                        if proj.reviewer_id and (
+                            s.member.supervisor_id == proj.reviewer_id
+                            or (proj.reviewer and s.member.user_id == proj.reviewer.user_id)
+                        )
+                    ]
+                    summary.reviewer_score = (
+                        proj.reviewer_score
+                        if proj.reviewer_score is not None
+                        else (rev_scores[-1].total_score if rev_scores else None)
+                    )
+                    avg_scores = [
+                        s for s in scores
+                        if not (
+                            proj.supervisor_id and (
+                                s.member.supervisor_id == proj.supervisor_id
+                                or (proj.supervisor and s.member.user_id == proj.supervisor.user_id)
+                            )
+                        ) and s not in rev_scores
+                    ]
+                    if not avg_scores:
+                        avg_scores = scores
+                    if avg_scores:
+                        summary.council_avg_score = round(sum(s.total_score for s in avg_scores) / len(avg_scores), 2)
                     summary.calculate_and_save()
 
                 is_deferred = (proj.deferral_status == "APPROVED")

@@ -101,20 +101,39 @@ class GD6AdminFixesTests(APITestCase):
             user=user, supervisor_id=username.upper(), department_name="CNTT"
         )
 
-    def test_finalize_council_scores_excludes_reviewer_conflict(self):
-        # All 4 non-reviewer council members submit scores (sup_rev is GVPB -> exempt)
+    def test_finalize_council_scores_requires_all_5_members_and_splits_reviewer_score(self):
+        # Bắt đầu với reviewer_score=None để kiểm tra backfill tự động từ phiếu chấm của GVPB trong Hội đồng
+        self.proj.reviewer_score = None
+        self.proj.save(update_fields=["reviewer_score"])
+
+        # Mới có 4 thành viên không phải GVPB chấm -> thiếu GVPB (4/5) -> không cho chốt (400)
         for m in (self.m_sec1, self.m_sec2, self.m_mem1, self.m_mem2):
             CouncilLiveScore.objects.create(
                 council=self.council, project=self.proj, member=m,
                 score_presentation=2.5, score_content=2.5, score_qa=1.8, score_demo=1.7, total_score=8.5
             )
         self.client.force_authenticate(user=self.admin)
+        res_incomplete = self.client.post(f"/admin/councils/{self.council.id}/finalize-scores/")
+        self.assertEqual(res_incomplete.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # GVPB (m_chair - thành viên thứ 5 trong HĐ) chấm 7.0đ -> tự đồng bộ làm Điểm GVPB (20%),
+        # TB Hội đồng (50%) tính trên 4 thành viên còn lại = 8.5đ -> Tổng = 0.3*8.5 + 0.2*7.0 + 0.5*8.5 = 8.2
+        CouncilLiveScore.objects.create(
+            council=self.council, project=self.proj, member=self.m_chair,
+            score_presentation=2.0, score_content=2.0, score_qa=1.5, score_demo=1.5, total_score=7.0
+        )
         res = self.client.post(f"/admin/councils/{self.council.id}/finalize-scores/")
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.council.refresh_from_db()
+        self.proj.refresh_from_db()
         self.assertTrue(self.council.is_finalized)
+        self.assertEqual(self.proj.reviewer_score, 7.0)
+        summary = self.proj.final_grade_summary
+        self.assertEqual(summary.reviewer_score, 7.0)
+        self.assertEqual(summary.council_avg_score, 8.5)
+        self.assertEqual(summary.final_score_10, 8.2)
 
-    def test_reviewer_engine_prefers_external_lecturer_outside_council(self):
+    def test_reviewer_engine_prefers_member_inside_council(self):
         # Add an extra lecturer in batch who is NOT in self.council and NOT sup_hd
         ext_sup = self._make_sup("ext_gvpb", "Ngoại", "Phản Biện")
         SupervisorQuota.objects.create(supervisor=ext_sup, batch=self.batch, max_total_quota=10)
@@ -126,7 +145,11 @@ class GD6AdminFixesTests(APITestCase):
         self.assertTrue(result["success"])
         self.proj.refresh_from_db()
         self.assertEqual(self.proj.council_id, self.council.id)
-        self.assertEqual(self.proj.reviewer_id, ext_sup.id)
+        # Ưu tiên chọn GVPB nằm TRONG 5 thành viên Hội đồng (không trùng GVHD, ưu tiên không phải Chủ tịch)
+        council_sup_ids = {self.sup_rev.id, self.sup_sec1.id, self.sup_sec2.id, self.sup_mem1.id, self.sup_mem2.id}
+        self.assertIn(self.proj.reviewer_id, council_sup_ids)
+        self.assertNotEqual(self.proj.reviewer_id, self.sup_hd.id)
+        self.assertNotEqual(self.proj.reviewer_id, self.sup_rev.id)  # Không ưu tiên Chủ tịch khi còn 4 thành viên khác
 
     def test_deferral_decision_syncs_pending_request(self):
         req = ThesisDeferralRequest.objects.create(
