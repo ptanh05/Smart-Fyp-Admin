@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { PopOnChange } from '../../utils/motion';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
@@ -45,11 +45,36 @@ export const TopicApprovalPage: React.FC = () => {
 
   // Document Preview Modal State
   const [previewDocument, setPreviewDocument] = useState<{
-    url: string;
+    projectId: number;
+    blobUrl: string | null;
+    fileName: string;
+    loading: boolean;
+    error: string | null;
     title: string;
     studentName?: string;
     regNo?: string;
   } | null>(null);
+  const previewBlobUrlRef = useRef<string | null>(null);
+  const previewRequestIdRef = useRef<number>(0);
+
+  const revokePreviewBlob = () => {
+    if (previewBlobUrlRef.current) {
+      URL.revokeObjectURL(previewBlobUrlRef.current);
+      previewBlobUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      revokePreviewBlob();
+    };
+  }, []);
+
+  const closePreviewModal = () => {
+    previewRequestIdRef.current += 1;
+    revokePreviewBlob();
+    setPreviewDocument(null);
+  };
 
   // Toast Notification
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
@@ -199,37 +224,142 @@ export const TopicApprovalPage: React.FC = () => {
     }
   };
 
-  const handleDownloadOutline = async (projId: number, regNo?: string) => {
+  const handleDownloadOutline = async (proj: ProjectTopic) => {
+    const fileUrl = proj.outline_file_url || (proj.outline_pdf_path ? `/media/${proj.outline_pdf_path}` : '');
+    if (!fileUrl) {
+      showToast('Sinh viên chưa tải lên tệp đề cương!', 'info');
+      return;
+    }
+
     try {
-      const res = await apiClient.get(`/admin/projects/${projId}/download-outline/`, {
+      const res = await apiClient.get(fileUrl, {
         responseType: 'blob',
       });
-      const blob = new Blob([res.data], {
-        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      });
+      const contentType = String(res.headers['content-type'] || 'application/pdf');
+      const blob = new Blob([res.data], { type: contentType });
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = regNo ? `Phieu_giao_de_tai_${regNo}.docx` : `Phieu_de_tai_goi_y_${projId}.docx`;
+      const extension = contentType.includes('pdf') ? 'pdf' : 'docx';
+      a.download = `De_cuong_${proj.student_reg_no || proj.id}.${extension}`;
       a.click();
       window.URL.revokeObjectURL(url);
     } catch (err) {
-      showToast('Lỗi tải phiếu giao đề tài Word!', 'error');
+      showToast('Lỗi tải tệp đề cương!', 'error');
+    }
+  };
+
+  const extractFilenameFromHeaders = (headers: any, fallback: string) => {
+    const cd = String(headers?.['content-disposition'] || headers?.['Content-Disposition'] || '');
+    const utf8Match = cd.match(/filename\*=UTF-8''([^;\n]+)/i);
+    if (utf8Match?.[1]) {
+      try {
+        return decodeURIComponent(utf8Match[1].trim());
+      } catch {
+        return utf8Match[1].trim();
+      }
+    }
+    const basicMatch = cd.match(/filename="?([^";\n]+)"?/i);
+    if (basicMatch?.[1]) return basicMatch[1].trim();
+    return fallback;
+  };
+
+  const extractBlobErrorDetail = async (err: any, fallback: string) => {
+    const data = err?.response?.data;
+    if (data instanceof Blob) {
+      try {
+        const text = await data.text();
+        const parsed = JSON.parse(text);
+        if (parsed?.detail) return String(parsed.detail);
+        if (parsed?.error) return String(parsed.error);
+      } catch {
+        // ignore non-JSON blob body
+      }
+    } else if (data?.detail) {
+      return String(data.detail);
+    } else if (data?.error) {
+      return String(data.error);
+    }
+    return fallback;
+  };
+
+  const loadOutlinePreview = async (meta: {
+    projectId: number;
+    title: string;
+    studentName?: string;
+    regNo?: string;
+  }) => {
+    const reqId = ++previewRequestIdRef.current;
+    revokePreviewBlob();
+    const fallbackName = meta.regNo ? `De_cuong_${meta.regNo}.pdf` : `De_cuong_${meta.projectId}.pdf`;
+
+    setPreviewDocument({
+      projectId: meta.projectId,
+      blobUrl: null,
+      fileName: fallbackName,
+      loading: true,
+      error: null,
+      title: meta.title,
+      studentName: meta.studentName,
+      regNo: meta.regNo,
+    });
+
+    try {
+      const res = await apiClient.get(`/admin/projects/${meta.projectId}/outline-file/`, {
+        responseType: 'blob',
+      });
+      if (previewRequestIdRef.current !== reqId) return;
+      const mimeType = String(res.headers?.['content-type'] || 'application/pdf');
+      const blob = new Blob([res.data], { type: mimeType });
+      const blobUrl = URL.createObjectURL(blob);
+      previewBlobUrlRef.current = blobUrl;
+      const fileName = extractFilenameFromHeaders(res.headers, fallbackName);
+      setPreviewDocument((prev) =>
+        prev && prev.projectId === meta.projectId
+          ? { ...prev, blobUrl, fileName, loading: false, error: null }
+          : prev
+      );
+    } catch (err: any) {
+      if (previewRequestIdRef.current !== reqId) return;
+      const detail = await extractBlobErrorDetail(
+        err,
+        'Không thể tải tệp đề cương PDF để xem trước. Vui lòng thử lại hoặc yêu cầu sinh viên nộp lại.'
+      );
+      setPreviewDocument((prev) =>
+        prev && prev.projectId === meta.projectId
+          ? { ...prev, blobUrl: null, loading: false, error: detail }
+          : prev
+      );
     }
   };
 
   const handlePreviewOutline = (proj: ProjectTopic) => {
-    const fileUrl = proj.outline_file_url || (proj.outline_pdf_path ? `/media/${proj.outline_pdf_path}` : '');
-    if (!fileUrl) {
+    const hasFile = Boolean(proj.outline_file_url || proj.outline_pdf_path);
+    if (!hasFile) {
       showToast('Sinh viên chưa tải lên tệp đề cương PDF!', 'info');
       return;
     }
-    setPreviewDocument({
-      url: fileUrl,
+    loadOutlinePreview({
+      projectId: proj.id,
       title: proj.topic_title_vi,
       studentName: proj.student_name,
       regNo: proj.student_reg_no,
     });
+  };
+
+  const handleDownloadPreviewPdf = () => {
+    if (!previewDocument?.blobUrl) return;
+    const a = document.createElement('a');
+    a.href = previewDocument.blobUrl;
+    a.download = previewDocument.fileName || 'de_cuong.pdf';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  const handleOpenPreviewNewTab = () => {
+    if (!previewDocument?.blobUrl) return;
+    window.open(previewDocument.blobUrl, '_blank', 'noopener,noreferrer');
   };
 
   // Reset all filters
@@ -756,13 +886,13 @@ export const TopicApprovalPage: React.FC = () => {
                               </button>
                             )}
 
-                            {p.topic_review_status === 'APPROVED' && (
+                            {hasOutline && (
                               <button
-                                onClick={() => handleDownloadOutline(p.id, p.student_reg_no)}
+                                onClick={() => handleDownloadOutline(p)}
                                 className="utc-btn-outline-doc"
-                                title="Tải phiếu giao đề tài Word (.docx)"
+                                title="Tải tệp đề cương sinh viên đã nộp"
                               >
-                                📄 Tải biểu mẫu
+                                ⬇️ Tải đề cương
                               </button>
                             )}
                           </div>
@@ -984,7 +1114,7 @@ export const TopicApprovalPage: React.FC = () => {
          * MODAL: DOCUMENT PREVIEW (XEM FILE ĐỀ CƯƠNG PDF TRỰC TIẾP)
          * ============================================================================== */}
         {previewDocument && (
-          <div className="utc-modal-backdrop" onClick={() => setPreviewDocument(null)}>
+          <div className="utc-modal-backdrop" onClick={closePreviewModal}>
             <div className="utc-modal-card utc-preview-modal" onClick={(e) => e.stopPropagation()}>
               <div className="utc-modal-head">
                 <div className="utc-modal-head-title">
@@ -1000,43 +1130,71 @@ export const TopicApprovalPage: React.FC = () => {
                   </div>
                 </div>
                 <div className="utc-preview-actions">
-                  <a
-                    href={previewDocument.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
+                    onClick={handleOpenPreviewNewTab}
+                    disabled={!previewDocument.blobUrl || previewDocument.loading}
                     className="utc-btn-open-new-tab"
                   >
                     ↗ Mở tab mới
-                  </a>
-                  <button onClick={() => setPreviewDocument(null)} className="utc-btn-close">
+                  </button>
+                  <button type="button" onClick={closePreviewModal} className="utc-btn-close">
                     ✕
                   </button>
                 </div>
               </div>
 
               <div className="utc-preview-body">
-                <iframe
-                  src={previewDocument.url}
-                  title="Xem Đề Cương"
-                  className="utc-preview-iframe"
-                />
+                {previewDocument.loading ? (
+                  <div className="utc-preview-state">
+                    <div className="utc-loading-spinner"></div>
+                    <p>Đang tải tệp đề cương PDF...</p>
+                  </div>
+                ) : previewDocument.error ? (
+                  <div className="utc-preview-state utc-preview-error">
+                    <div className="utc-preview-error-icon">⚠️</div>
+                    <h5>Không thể hiển thị tệp đề cương</h5>
+                    <p>{previewDocument.error}</p>
+                    <button
+                      type="button"
+                      className="utc-btn-retry-preview"
+                      onClick={() =>
+                        loadOutlinePreview({
+                          projectId: previewDocument.projectId,
+                          title: previewDocument.title,
+                          studentName: previewDocument.studentName,
+                          regNo: previewDocument.regNo,
+                        })
+                      }
+                    >
+                      ↻ Thử tải lại
+                    </button>
+                  </div>
+                ) : previewDocument.blobUrl ? (
+                  <iframe
+                    src={previewDocument.blobUrl}
+                    title="Xem Đề Cương"
+                    className="utc-preview-iframe"
+                  />
+                ) : null}
               </div>
 
               <div className="utc-modal-foot">
                 <button
                   type="button"
-                  onClick={() => setPreviewDocument(null)}
+                  onClick={closePreviewModal}
                   className="utc-btn-cancel"
                 >
                   Đóng bản xem trước
                 </button>
-                <a
-                  href={previewDocument.url}
-                  download
+                <button
+                  type="button"
+                  onClick={handleDownloadPreviewPdf}
+                  disabled={!previewDocument.blobUrl || previewDocument.loading}
                   className="utc-btn-download-pdf"
                 >
                   ⬇ Tải File PDF Về Máy
-                </a>
+                </button>
               </div>
             </div>
           </div>

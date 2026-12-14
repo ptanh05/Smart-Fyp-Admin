@@ -207,3 +207,42 @@ class OutlineRoutesAndForceDeleteTests(APITestCase):
         self.assertFalse(AcademicBatch.objects.filter(pk=self.batch.id).exists())
         self.assertFalse(OutlineReviewGroup.objects.filter(pk=group_id).exists())
         self.assertFalse(OutlineReview.objects.filter(pk=review_id).exists())
+
+    def test_admin_outline_file_streaming_from_shared_db_fallback(self):
+        """Admin streams outline PDFs reliably even when file lives only in shared DB fallback (separate Render container)."""
+        from app.models import StoredMediaFile
+
+        pdf_bytes = b"%PDF-1.4\n%Shared Neon outline payload\n%%EOF"
+        review = OutlineReview.objects.create(project=self.project)
+        OutlineReview.objects.filter(pk=review.pk).update(
+            outline_file="outlines/remote_portal_outline_test.pdf"
+        )
+        StoredMediaFile.objects.create(
+            path="outlines/remote_portal_outline_test.pdf",
+            content=pdf_bytes,
+            content_type="application/pdf",
+            size=len(pdf_bytes),
+        )
+
+        # Inline preview via project endpoint
+        res_proj = self.client.get(f"/admin/projects/{self.project.id}/outline-file/")
+        self.assertEqual(res_proj.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_proj["Content-Type"], "application/pdf")
+        self.assertTrue(res_proj["Content-Disposition"].startswith("inline;"))
+        self.assertEqual(b"".join(res_proj.streaming_content), pdf_bytes)
+
+        # Attachment download via ?download=1
+        res_dl = self.client.get(f"/admin/projects/{self.project.id}/outline-file/?download=1")
+        self.assertEqual(res_dl.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_dl["Content-Disposition"].startswith("attachment;"))
+
+        # Inline preview via outline-review endpoint
+        res_rev = self.client.get(f"/admin/outline-reviews/{review.id}/file/")
+        self.assertEqual(res_rev.status_code, status.HTTP_200_OK)
+        self.assertEqual(b"".join(res_rev.streaming_content), pdf_bytes)
+
+        # Missing file returns helpful 404 JSON
+        StoredMediaFile.objects.filter(path="outlines/remote_portal_outline_test.pdf").delete()
+        res_missing = self.client.get(f"/admin/projects/{self.project.id}/outline-file/")
+        self.assertEqual(res_missing.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertIn("Không tìm thấy tệp đề cương", res_missing.data.get("detail", ""))

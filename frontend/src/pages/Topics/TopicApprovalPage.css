@@ -1487,12 +1487,19 @@
   font-size: 0.8rem;
   font-weight: 700;
   text-decoration: none;
+  cursor: pointer;
   transition: all 0.2s;
 }
 
-.utc-btn-open-new-tab:hover {
+.utc-btn-open-new-tab:hover:not(:disabled) {
   background: #f0f9ff;
   border-color: #0284c7;
+}
+
+.utc-btn-open-new-tab:disabled,
+.utc-btn-download-pdf:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .utc-preview-body {
@@ -1500,6 +1507,56 @@
   background: #525659;
   overflow: hidden;
   position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.utc-preview-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 2rem;
+  max-width: 520px;
+  text-align: center;
+  color: #f8fafc;
+}
+
+.utc-preview-state h5 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.utc-preview-state p {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: #e2e8f0;
+}
+
+.utc-preview-error-icon {
+  font-size: 2.2rem;
+}
+
+.utc-btn-retry-preview {
+  margin-top: 0.25rem;
+  background: #0284c7;
+  color: #ffffff;
+  border: none;
+  padding: 0.5rem 1rem;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.utc-btn-retry-preview:hover {
+  background: #0369a1;
 }
 
 .utc-preview-iframe {
@@ -1511,15 +1568,17 @@
 .utc-btn-download-pdf {
   background: #0284c7;
   color: #ffffff;
+  border: none;
   padding: 0.6rem 1.25rem;
   border-radius: 10px;
   font-weight: 700;
   font-size: 0.88rem;
   text-decoration: none;
+  cursor: pointer;
   transition: all 0.2s;
 }
 
-.utc-btn-download-pdf:hover {
+.utc-btn-download-pdf:hover:not(:disabled) {
   background: #0369a1;
 }
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
 import { formatFullName, formatDepartmentName } from '../../utils/nameHelper';
@@ -63,6 +63,89 @@ export const OutlineManagementPage: React.FC = () => {
   // Filters & Search
   const [verdictFilter, setVerdictFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Authenticated Outline PDF Preview Modal
+  const [previewOutline, setPreviewOutline] = useState<{
+    reviewId: number;
+    blobUrl: string | null;
+    fileName: string;
+    loading: boolean;
+    error: string | null;
+    studentName: string;
+    regNo: string;
+    topicTitle: string;
+  } | null>(null);
+  const previewBlobRef = useRef<string | null>(null);
+
+  const closeOutlinePreview = () => {
+    if (previewBlobRef.current) {
+      URL.revokeObjectURL(previewBlobRef.current);
+      previewBlobRef.current = null;
+    }
+    setPreviewOutline(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (previewBlobRef.current) {
+        URL.revokeObjectURL(previewBlobRef.current);
+        previewBlobRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleOpenOutlinePreview = async (review: OutlineReviewItem) => {
+    if (!review.outline_file_url && !review.outline_file) {
+      alert(`Sinh viên ${review.student_name} (${review.student_reg_no}) chưa tải lên tệp đề cương PDF.\nĐề tài: ${review.topic_title}\nTrạng thái: ${review.verdict}`);
+      return;
+    }
+    if (previewBlobRef.current) {
+      URL.revokeObjectURL(previewBlobRef.current);
+      previewBlobRef.current = null;
+    }
+    const fallbackName = `De_cuong_${review.student_reg_no || review.project}.pdf`;
+    setPreviewOutline({
+      reviewId: review.id,
+      blobUrl: null,
+      fileName: fallbackName,
+      loading: true,
+      error: null,
+      studentName: formatFullName(review.student_name),
+      regNo: review.student_reg_no,
+      topicTitle: review.topic_title,
+    });
+    try {
+      const res = await apiClient.get(`/admin/outline-reviews/${review.id}/file/`, {
+        responseType: 'blob',
+      });
+      const mimeType = String(res.headers?.['content-type'] || 'application/pdf');
+      const blobUrl = URL.createObjectURL(new Blob([res.data], { type: mimeType }));
+      previewBlobRef.current = blobUrl;
+      setPreviewOutline((prev) =>
+        prev && prev.reviewId === review.id
+          ? { ...prev, blobUrl, loading: false, error: null }
+          : prev
+      );
+    } catch (err: any) {
+      let detail = 'Không thể tải tệp đề cương PDF. Vui lòng thử lại sau.';
+      const data = err?.response?.data;
+      if (data instanceof Blob) {
+        try {
+          const parsed = JSON.parse(await data.text());
+          if (parsed?.detail) detail = String(parsed.detail);
+        } catch {
+          // ignore
+        }
+      } else if (data?.detail) {
+        detail = String(data.detail);
+      }
+      setPreviewOutline((prev) =>
+        prev && prev.reviewId === review.id
+          ? { ...prev, blobUrl: null, loading: false, error: detail }
+          : prev
+      );
+    }
+  };
   const [nameSortOrder, setNameSortOrder] = useState<'none' | 'asc' | 'desc'>('none');
 
   // Modal: Create Group
@@ -791,21 +874,15 @@ export const OutlineManagementPage: React.FC = () => {
                         </td>
                         {/* Cột Tệp đề cương */}
                         <td>
-                          <a
-                            href={r.outline_file_url || '#'}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => {
-                              if (!r.outline_file_url) {
-                                e.preventDefault();
-                                alert(`Xem bản xem trước Đề cương của sinh viên ${r.student_name} (${r.student_reg_no}):\nĐề tài: ${r.topic_title}\nTrạng thái: ${r.verdict}`);
-                              }
-                            }}
+                          <button
+                            type="button"
+                            onClick={() => handleOpenOutlinePreview(r)}
                             className="utc-file-link"
+                            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
                             title="Tải về / Xem bản đề cương PDF"
                           >
                             📄 Xem Đề cương
-                          </a>
+                          </button>
                         </td>
                         {/* Cột Trạng thái & Cấp duyệt */}
                         <td>
@@ -1137,6 +1214,78 @@ export const OutlineManagementPage: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {previewOutline && (
+        <div className="utc-modal-overlay" onClick={closeOutlinePreview}>
+          <div
+            className="utc-modal-content"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: '940px', width: '95%', height: '85vh', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem 1.25rem', borderBottom: '1px solid #e2e8f0', gap: '0.75rem' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1rem' }}>📄 Xem File Đề Cương Chi Tiết ĐATN</h3>
+                <p style={{ margin: '0.2rem 0 0', fontSize: '0.82rem', color: '#64748b' }}>
+                  Sinh viên: <strong>{previewOutline.studentName}</strong> ({previewOutline.regNo}) • Đề tài: <em>{previewOutline.topicTitle}</em>
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  disabled={!previewOutline.blobUrl || previewOutline.loading}
+                  onClick={() => previewOutline.blobUrl && window.open(previewOutline.blobUrl, '_blank', 'noopener,noreferrer')}
+                  className="utc-btn-secondary"
+                  style={{ fontSize: '0.8rem', padding: '0.35rem 0.7rem' }}
+                >
+                  ↗ Mở tab mới
+                </button>
+                <button type="button" onClick={closeOutlinePreview} className="utc-btn-secondary" style={{ padding: '0.35rem 0.65rem' }}>
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div style={{ flex: 1, background: '#525659', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+              {previewOutline.loading ? (
+                <p style={{ color: '#f8fafc', fontSize: '0.9rem' }}>Đang tải tệp đề cương PDF...</p>
+              ) : previewOutline.error ? (
+                <div style={{ maxWidth: '480px', textAlign: 'center', color: '#f8fafc', padding: '1.5rem' }}>
+                  <p style={{ fontSize: '1.5rem', margin: '0 0 0.5rem' }}>⚠️</p>
+                  <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.5 }}>{previewOutline.error}</p>
+                </div>
+              ) : previewOutline.blobUrl ? (
+                <iframe
+                  src={previewOutline.blobUrl}
+                  title="Xem Đề Cương"
+                  style={{ width: '100%', height: '100%', border: 'none' }}
+                />
+              ) : null}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', padding: '0.85rem 1.25rem', borderTop: '1px solid #e2e8f0' }}>
+              <button type="button" onClick={closeOutlinePreview} className="utc-btn-secondary">
+                Đóng bản xem trước
+              </button>
+              <button
+                type="button"
+                disabled={!previewOutline.blobUrl || previewOutline.loading}
+                onClick={() => {
+                  if (!previewOutline.blobUrl) return;
+                  const a = document.createElement('a');
+                  a.href = previewOutline.blobUrl;
+                  a.download = previewOutline.fileName;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                }}
+                className="utc-btn-primary"
+              >
+                ⬇ Tải File PDF Về Máy
+              </button>
+            </div>
           </div>
         </div>
       )}

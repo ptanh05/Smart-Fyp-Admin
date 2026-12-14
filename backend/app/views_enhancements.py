@@ -38,6 +38,7 @@ from .models import (
     GraduationProject,
     InternshipInfo,
     Notification,
+    OutlineReview,
     ProjectTopicArea,
     ScoreChangeLog,
     SecurityPolicy,
@@ -670,16 +671,158 @@ class AdminDeferralEvidenceDownloadAPIView(APIView):
                         pass
 
         if not file_handle:
+            from .media_store import load_media_file_from_db
+            db_handle, db_ct, _ = load_media_file_from_db(
+                [norm_rel, f"deferral_evidence/{base_name}"]
+            )
+            if db_handle:
+                file_handle = db_handle
+                db_content_type = db_ct
+            else:
+                db_content_type = None
+        else:
+            db_content_type = None
+
+        if not file_handle:
             return Response(
                 {"detail": f"Không tìm thấy tệp minh chứng '{base_name}' trên hệ thống lưu trữ."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
         content_type, _ = mimetypes.guess_type(base_name)
-        response = FileResponse(file_handle, content_type=content_type or "application/octet-stream")
+        response = FileResponse(file_handle, content_type=content_type or db_content_type or "application/octet-stream")
         encoded_name = quote(base_name)
         response["Content-Disposition"] = f"attachment; filename=\"{base_name}\"; filename*=UTF-8''{encoded_name}"
+        response["Access-Control-Expose-Headers"] = "Content-Disposition, Content-Length"
         return response
+
+
+def _open_stored_media_file(raw_name, subfolder="outlines"):
+    """
+    Tìm và mở tệp tải lên theo thứ tự ưu tiên:
+    1. default_storage (S3 / Cloudflare R2 / MEDIA_ROOT)
+    2. Local filesystem (gồm cả thư mục media của smart-fyp-management khi chạy dev)
+    3. Bảng DB dùng chung `app_storedmediafile` (fallback khi Render không bật S3/R2)
+    Trả về `(file_handle, base_name, content_type)` hoặc `(None, base_name, None)`.
+    """
+    cleaned = str(raw_name or "").replace("\\", "/").strip().lstrip("/")
+    if cleaned.startswith("media/"):
+        cleaned = cleaned[len("media/"):]
+    norm_rel = os.path.normpath(cleaned).replace("\\", "/").lstrip("/")
+    if not norm_rel or norm_rel == "." or norm_rel.startswith("..") or os.path.isabs(norm_rel) or ".." in norm_rel.split("/"):
+        return None, "", None
+
+    base_name = os.path.basename(norm_rel)
+    candidate_keys = [norm_rel]
+    if subfolder:
+        candidate_keys.append(f"{subfolder}/{base_name}")
+    candidate_keys.append(f"media/{norm_rel}")
+
+    for key in candidate_keys:
+        try:
+            if default_storage.exists(key):
+                ct, _ = mimetypes.guess_type(base_name)
+                return default_storage.open(key, "rb"), base_name, ct
+        except Exception:
+            pass
+
+    media_root = str(getattr(settings, "MEDIA_ROOT", "") or "")
+    base_dir = str(getattr(settings, "BASE_DIR", "") or "")
+    sibling_media = os.path.abspath(
+        os.path.join(base_dir, "..", "..", "smart-fyp-management", "backend", "media")
+    )
+    candidate_paths = [
+        os.path.abspath(os.path.join(media_root, norm_rel)),
+        os.path.abspath(os.path.join(sibling_media, norm_rel)),
+    ]
+    if subfolder:
+        candidate_paths.extend([
+            os.path.abspath(os.path.join(media_root, subfolder, base_name)),
+            os.path.abspath(os.path.join(sibling_media, subfolder, base_name)),
+        ])
+
+    for cand in candidate_paths:
+        if os.path.exists(cand) and os.path.isfile(cand):
+            try:
+                ct, _ = mimetypes.guess_type(base_name)
+                return open(cand, "rb"), base_name, ct
+            except Exception:
+                pass
+
+    from .media_store import load_media_file_from_db
+    db_handle, db_ct, _ = load_media_file_from_db(candidate_keys)
+    if db_handle:
+        ct, _ = mimetypes.guess_type(base_name)
+        return db_handle, base_name, ct or db_ct
+
+    return None, base_name, None
+
+
+def _stream_project_outline_response(request, project):
+    """Stream tệp đề cương PDF (đề cương đã ký hoặc tệp nộp trên OutlineReview) cho Khoa/Admin."""
+    raw_candidates = []
+    if project.outline_pdf_path:
+        raw_candidates.append(str(project.outline_pdf_path))
+    outline_review = getattr(project, "outline_review", None)
+    if outline_review and getattr(outline_review, "outline_file", None) and getattr(outline_review.outline_file, "name", ""):
+        raw_candidates.append(str(outline_review.outline_file.name))
+
+    if not raw_candidates:
+        return Response(
+            {"detail": "Sinh viên chưa tải lên tệp đề cương PDF."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    last_base_name = ""
+    for raw_name in raw_candidates:
+        file_handle, base_name, content_type = _open_stored_media_file(raw_name, subfolder="outlines")
+        if base_name:
+            last_base_name = base_name
+        if file_handle:
+            as_download = str(request.query_params.get("download", "")).strip().lower() in ("1", "true", "yes")
+            disposition = "attachment" if as_download else "inline"
+            response = FileResponse(file_handle, content_type=content_type or "application/pdf")
+            encoded_name = quote(base_name or "de_cuong.pdf")
+            response["Content-Disposition"] = (
+                f'{disposition}; filename="{base_name or "de_cuong.pdf"}"; filename*=UTF-8\'\'{encoded_name}'
+            )
+            response["Cache-Control"] = "private, no-cache, no-store, must-revalidate"
+            response["Access-Control-Expose-Headers"] = "Content-Disposition, Content-Length"
+            return response
+
+    return Response(
+        {
+            "detail": (
+                f"Không tìm thấy tệp đề cương '{last_base_name or 'PDF'}' trên hệ thống lưu trữ. "
+                "Nếu sinh viên đã nộp trước khi hệ thống nâng cấp lưu trữ đồng bộ, vui lòng yêu cầu sinh viên nộp lại tệp đề cương."
+            )
+        },
+        status=status.HTTP_404_NOT_FOUND,
+    )
+
+
+class AdminProjectOutlineFileAPIView(APIView):
+    """Khoa/Admin xem trực tiếp hoặc tải tệp đề cương PDF của đồ án."""
+    permission_classes = [IsAuthenticated, IsAdminUserRole]
+
+    def get(self, request, pk):
+        project = get_object_or_404(
+            GraduationProject.objects.select_related("outline_review"),
+            pk=pk,
+        )
+        return _stream_project_outline_response(request, project)
+
+
+class AdminOutlineReviewFileAPIView(APIView):
+    """Khoa/Admin xem trực tiếp hoặc tải tệp đề cương PDF theo OutlineReview ID."""
+    permission_classes = [IsAuthenticated, IsAdminUserRole]
+
+    def get(self, request, pk):
+        review = get_object_or_404(
+            OutlineReview.objects.select_related("project"),
+            pk=pk,
+        )
+        return _stream_project_outline_response(request, review.project)
 
 
 # ==============================================================================
