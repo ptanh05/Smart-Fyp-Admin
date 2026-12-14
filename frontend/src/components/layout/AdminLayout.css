@@ -170,6 +170,10 @@
   color: #ffffff;
 }
 
+.admin-nav-item.admin-nav-item-hidden {
+  display: none;
+}
+
 .admin-main-content {
   flex: 1 1 0%;
   min-width: 0; /* CRITICAL: Allows flex child to shrink properly without forcing horizontal overflow */

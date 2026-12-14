@@ -15,6 +15,7 @@ interface NavItem {
   label: string;
   roles: Array<'admin' | 'academic_staff'>;
   highlight?: boolean;
+  hidden?: boolean;
   group: 'overview' | 'people' | 'batches' | 'workflow' | 'system';
 }
 
@@ -155,6 +156,7 @@ const NAV_ITEMS: NavItem[] = [
     icon: '📋',
     label: 'Quản Lý Rubric',
     roles: ['admin'],
+    hidden: true,
     group: 'system',
   },
   {
@@ -162,6 +164,7 @@ const NAV_ITEMS: NavItem[] = [
     icon: '🗂️',
     label: 'Kho Lưu Trữ Đồ Án',
     roles: ['admin'],
+    hidden: true,
     group: 'system',
   },
   {
@@ -169,6 +172,7 @@ const NAV_ITEMS: NavItem[] = [
     icon: '🗑️',
     label: 'Lưu Giữ Dữ Liệu',
     roles: ['admin'],
+    hidden: true,
     group: 'system',
   },
   {
@@ -176,6 +180,7 @@ const NAV_ITEMS: NavItem[] = [
     icon: '🔍',
     label: 'Nhật Ký Hành Động',
     roles: ['admin'],
+    hidden: true,
     group: 'system',
   },
 ];
@@ -274,7 +279,11 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
                       key={item.to}
                       to={item.to}
                       onClick={() => setIsMobileNavOpen(false)}
-                      className={({ isActive }) => `admin-nav-item ${isActive ? 'active' : ''}`}
+                      aria-hidden={item.hidden || undefined}
+                      tabIndex={item.hidden ? -1 : undefined}
+                      className={({ isActive }) =>
+                        `admin-nav-item ${isActive ? 'active' : ''}${item.hidden ? ' admin-nav-item-hidden' : ''}`
+                      }
                     >
                       <span className="admin-nav-icon">{item.icon}</span>
                       <span>{item.label}</span>
