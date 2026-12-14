@@ -102,13 +102,6 @@ const NAV_ITEMS: NavItem[] = [
     group: 'workflow',
   },
   {
-    to: '/outlines',
-    icon: '📋',
-    label: 'Duyệt Đề Cương',
-    roles: ['admin', 'academic_staff'],
-    group: 'workflow',
-  },
-  {
     to: '/councils',
     icon: '🏛️',
     label: 'GĐ6: Hội Đồng & Lịch BV',
