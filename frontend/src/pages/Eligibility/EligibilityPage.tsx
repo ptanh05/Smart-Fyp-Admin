@@ -612,16 +612,27 @@ export const EligibilityPage: React.FC = () => {
         {/* MODAL 3: MANUAL ACADEMIC RECORD EDIT */}
         {editProject && (
           <div className="utc-modal-backdrop">
-            <div className="utc-modal-card utc-modal-force">
+            <div className="utc-modal-card utc-modal-force utc-academic-edit-modal">
               <div className="utc-modal-head">
-                <h4>✏️ Chỉnh Sửa Điểm Tích Lũy & Điều Kiện Học Vụ</h4>
+                <div className="utc-academic-edit-title">
+                  <span className="utc-academic-edit-icon" aria-hidden="true">✏️</span>
+                  <div>
+                    <h4>Chỉnh Sửa Điểm Tích Lũy & Điều Kiện Học Vụ</h4>
+                    <p>Rà soát thông tin học vụ và cập nhật kết luận đủ điều kiện làm ĐATN.</p>
+                  </div>
+                </div>
                 <button onClick={() => setEditProject(null)} className="utc-btn-close">✕</button>
               </div>
               <form onSubmit={handleSaveAcademicEdit}>
-                <div style={{ marginBottom: '0.75rem', fontSize: '0.9rem', color: '#334155' }}>
-                  Sinh viên: <strong>{formatFullName(editProject.student_name)}</strong> ({editProject.student_reg_no})
+                <div className="utc-academic-student-banner">
+                  <span className="utc-academic-student-avatar" aria-hidden="true">🎓</span>
+                  <div>
+                    <span className="utc-academic-student-caption">Sinh viên được rà soát</span>
+                    <strong>{formatFullName(editProject.student_name)}</strong>
+                  </div>
+                  <span className="utc-academic-student-code">{editProject.student_reg_no}</span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                <div className="utc-academic-metrics-grid">
                   <div className="utc-form-group">
                     <label>Điểm tích lũy (CPA / hệ 4.0):</label>
                     <input
@@ -634,6 +645,7 @@ export const EligibilityPage: React.FC = () => {
                       placeholder="VD: 2.85"
                       className="utc-input"
                     />
+                    <small>Nhập từ 0.00 đến 4.00</small>
                   </div>
                   <div className="utc-form-group">
                     <label>Số tín chỉ nợ:</label>
@@ -646,9 +658,10 @@ export const EligibilityPage: React.FC = () => {
                       onChange={(e) => setEditDebtCredits(e.target.value)}
                       className="utc-input"
                     />
+                    <small>Dưới 10 tín chỉ được xem là đủ điều kiện</small>
                   </div>
                 </div>
-                <div className="utc-form-group" style={{ marginTop: '0.75rem' }}>
+                <div className="utc-form-group">
                   <label>Kết luận điều kiện:</label>
                   <select
                     value={editEligibility}
@@ -662,7 +675,7 @@ export const EligibilityPage: React.FC = () => {
                     <option value="DISQUALIFIED">🚫 Loại khỏi đợt (DISQUALIFIED)</option>
                   </select>
                 </div>
-                <div className="utc-form-group" style={{ marginTop: '0.75rem' }}>
+                <div className="utc-form-group">
                   <label>Ghi chú / Lý do học vụ:</label>
                   <textarea
                     rows={3}

@@ -9,9 +9,15 @@ Modular enhancement API views for Smart-Fyp-Admin:
 - TopicArea CRUD
 """
 import datetime
+import mimetypes
+import os
+from urllib.parse import quote
+from django.conf import settings
 from django.core.cache import cache
+from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import Q
+from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -506,13 +512,16 @@ class AdminDeferralListCreateAPIView(APIView):
         batch_id = request.query_params.get("batch_id")
         status_filter = request.query_params.get("status")
         qs = ThesisDeferralRequest.objects.select_related(
-            "student__user", "project__supervisor__user", "project__batch"
+            "student__user", "student__course_class", "project__supervisor__user", "project__batch"
         ).order_by("-submitted_at")
         if batch_id:
             qs = qs.filter(Q(project__batch_id=batch_id) | Q(student__academic_batch_id=batch_id))
         if status_filter:
             qs = qs.filter(status=status_filter.upper())
-        return Response(ThesisDeferralRequestSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+        return Response(
+            ThesisDeferralRequestSerializer(qs, many=True, context={"request": request}).data,
+            status=status.HTTP_200_OK,
+        )
 
     def post(self, request):
         project_id = request.data.get("project_id")
@@ -576,6 +585,10 @@ class AdminDeferralListCreateAPIView(APIView):
                         "is_eligible_for_defense",
                     ]
                 )
+            elif project.deferral_status != "APPROVED":
+                project.deferral_status = "REQUESTED"
+                project.deferral_reason = reason
+                project.save(update_fields=["deferral_status", "deferral_reason"])
 
         try:
             Notification.objects.create(
@@ -603,10 +616,70 @@ class AdminDeferralListCreateAPIView(APIView):
             {
                 "success": True,
                 "message": "Đã tạo hồ sơ bảo lưu đồ án thành công.",
-                "deferral": ThesisDeferralRequestSerializer(deferral).data,
+                "deferral": ThesisDeferralRequestSerializer(deferral, context={"request": request}).data,
             },
             status=status.HTTP_201_CREATED,
         )
+
+
+class AdminDeferralEvidenceDownloadAPIView(APIView):
+    """Khoa/Admin tải tệp minh chứng kèm đơn xin bảo lưu của sinh viên."""
+    permission_classes = [IsAuthenticated, IsAdminUserRole]
+
+    def get(self, request, pk):
+        deferral = get_object_or_404(ThesisDeferralRequest, pk=pk)
+        if not deferral.evidence_file or not getattr(deferral.evidence_file, "name", ""):
+            return Response({"detail": "Đơn bảo lưu này không có tệp minh chứng."}, status=status.HTTP_404_NOT_FOUND)
+
+        raw_name = str(deferral.evidence_file.name).replace("\\", "/").lstrip("/")
+        if raw_name.startswith("media/"):
+            raw_name = raw_name[len("media/"):]
+        norm_rel = os.path.normpath(raw_name).replace("\\", "/")
+        if norm_rel.startswith("..") or os.path.isabs(norm_rel) or ".." in norm_rel.split("/"):
+            return Response({"detail": "Đường dẫn tệp không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+
+        base_name = os.path.basename(norm_rel)
+        file_handle = None
+
+        for key in (norm_rel, f"deferral_evidence/{base_name}", f"media/{norm_rel}"):
+            try:
+                if default_storage.exists(key):
+                    file_handle = default_storage.open(key, "rb")
+                    break
+            except Exception:
+                pass
+
+        if not file_handle:
+            media_root = getattr(settings, "MEDIA_ROOT", "") or ""
+            base_dir = str(getattr(settings, "BASE_DIR", ""))
+            sibling_media = os.path.abspath(
+                os.path.join(base_dir, "..", "..", "smart-fyp-management", "backend", "media")
+            )
+            candidate_paths = [
+                os.path.abspath(os.path.join(media_root, norm_rel)),
+                os.path.abspath(os.path.join(media_root, "deferral_evidence", base_name)),
+                os.path.abspath(os.path.join(sibling_media, norm_rel)),
+                os.path.abspath(os.path.join(sibling_media, "deferral_evidence", base_name)),
+            ]
+            for cand in candidate_paths:
+                if os.path.exists(cand) and os.path.isfile(cand):
+                    try:
+                        file_handle = open(cand, "rb")
+                        break
+                    except Exception:
+                        pass
+
+        if not file_handle:
+            return Response(
+                {"detail": f"Không tìm thấy tệp minh chứng '{base_name}' trên hệ thống lưu trữ."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        content_type, _ = mimetypes.guess_type(base_name)
+        response = FileResponse(file_handle, content_type=content_type or "application/octet-stream")
+        encoded_name = quote(base_name)
+        response["Content-Disposition"] = f"attachment; filename=\"{base_name}\"; filename*=UTF-8''{encoded_name}"
+        return response
 
 
 # ==============================================================================

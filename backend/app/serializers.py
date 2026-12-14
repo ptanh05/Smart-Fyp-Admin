@@ -905,6 +905,24 @@ class BatchMilestoneSerializer(serializers.ModelSerializer):
 class ThesisDeferralRequestSerializer(serializers.ModelSerializer):
     student_name = serializers.SerializerMethodField()
     student_reg_no = serializers.CharField(source="student.registration_no", read_only=True, default="")
+    student_class = serializers.SerializerMethodField()
+    topic_title_vi = serializers.SerializerMethodField()
+    supervisor_name = serializers.SerializerMethodField()
+    supervisor_defense_confirmed = serializers.BooleanField(
+        source="project.supervisor_defense_confirmed", read_only=True, default=False
+    )
+    final_academic_eligibility = serializers.CharField(
+        source="project.final_academic_eligibility", read_only=True, default="PENDING"
+    )
+    final_academic_notes = serializers.CharField(
+        source="project.final_academic_notes", read_only=True, default=""
+    )
+    project_deferral_status = serializers.CharField(
+        source="project.deferral_status", read_only=True, default="NONE"
+    )
+    project_status = serializers.CharField(source="project.status", read_only=True, default="")
+    has_evidence_file = serializers.SerializerMethodField()
+    evidence_file_name = serializers.SerializerMethodField()
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     reviewed_by_name = serializers.SerializerMethodField()
 
@@ -916,8 +934,18 @@ class ThesisDeferralRequestSerializer(serializers.ModelSerializer):
             "student",
             "student_name",
             "student_reg_no",
+            "student_class",
+            "topic_title_vi",
+            "supervisor_name",
+            "supervisor_defense_confirmed",
+            "final_academic_eligibility",
+            "final_academic_notes",
+            "project_deferral_status",
+            "project_status",
             "reason",
             "evidence_file",
+            "has_evidence_file",
+            "evidence_file_name",
             "status",
             "status_display",
             "admin_notes",
@@ -935,6 +963,34 @@ class ThesisDeferralRequestSerializer(serializers.ModelSerializer):
         if obj.student and obj.student.user:
             return obj.student.user.get_full_name() or obj.student.user.username
         return ""
+
+    def get_student_class(self, obj):
+        st = getattr(obj, "student", None)
+        if not st:
+            return ""
+        if getattr(st, "course_class", None):
+            return st.course_class.class_name or st.course_class.class_code or ""
+        return st.department or ""
+
+    def get_topic_title_vi(self, obj):
+        proj = getattr(obj, "project", None)
+        return (getattr(proj, "topic_title_vi", "") or "").strip() if proj else ""
+
+    def get_supervisor_name(self, obj):
+        proj = getattr(obj, "project", None)
+        sup = getattr(proj, "supervisor", None) if proj else None
+        if not sup or not getattr(sup, "user", None):
+            return ""
+        prefix = f"{sup.academic_title} " if sup.academic_title else ""
+        return f"{prefix}{sup.user.get_full_name() or sup.user.username}".strip()
+
+    def get_has_evidence_file(self, obj):
+        return bool(obj.evidence_file and getattr(obj.evidence_file, "name", ""))
+
+    def get_evidence_file_name(self, obj):
+        if not obj.evidence_file or not getattr(obj.evidence_file, "name", ""):
+            return ""
+        return str(obj.evidence_file.name).replace("\\", "/").split("/")[-1]
 
     def get_reviewed_by_name(self, obj):
         if obj.reviewed_by:

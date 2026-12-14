@@ -3091,6 +3091,25 @@ class DeferralDecisionAPIView(APIView):
                 action_type="group_status_change",
                 description=f"Khoa phê duyệt đơn bảo lưu đồ án cho SV {project.student.registration_no}."
             )
+            try:
+                if project.student and getattr(project.student, "user", None):
+                    Notification.objects.create(
+                        user=project.student.user,
+                        title="[Kết quả đơn bảo lưu đồ án] Đã được phê duyệt",
+                        message=f"Khoa đã phê duyệt đơn bảo lưu đồ án của bạn. Ghi chú: {final_reason}",
+                        notification_type="general",
+                        action_url="/student/dashboard?tab=utc_graduation",
+                    )
+                if project.supervisor and getattr(project.supervisor, "user", None):
+                    Notification.objects.create(
+                        user=project.supervisor.user,
+                        title=f"[Bảo lưu đã duyệt] SV {project.student.registration_no}",
+                        message=f"Khoa đã phê duyệt đơn bảo lưu đồ án của SV {project.student.registration_no}.",
+                        notification_type="general",
+                        action_url="/supervisor/dashboard?tab=utc_graduation&subtab=deferrals",
+                    )
+            except Exception:
+                pass
             return Response({"message": "Khoa đã duyệt bảo lưu thành công.", "status": "DEFERRED"}, status=status.HTTP_200_OK)
 
         elif decision == "REJECT_DEFERRAL":
@@ -3118,6 +3137,25 @@ class DeferralDecisionAPIView(APIView):
                 action_type="group_status_change",
                 description=f"Khoa từ chối đơn bảo lưu của SV {project.student.registration_no} -> Loại khỏi đợt."
             )
+            try:
+                if project.student and getattr(project.student, "user", None):
+                    Notification.objects.create(
+                        user=project.student.user,
+                        title="[Kết quả đơn bảo lưu đồ án] Không được chấp nhận",
+                        message=f"Khoa đã từ chối đơn bảo lưu đồ án của bạn. Lý do: {final_reason}",
+                        notification_type="general",
+                        action_url="/student/dashboard?tab=utc_graduation",
+                    )
+                if project.supervisor and getattr(project.supervisor, "user", None):
+                    Notification.objects.create(
+                        user=project.supervisor.user,
+                        title=f"[Bảo lưu bị từ chối] SV {project.student.registration_no}",
+                        message=f"Khoa đã từ chối đơn bảo lưu của SV {project.student.registration_no}. Lý do: {final_reason}",
+                        notification_type="general",
+                        action_url="/supervisor/dashboard?tab=utc_graduation&subtab=deferrals",
+                    )
+            except Exception:
+                pass
             return Response({"message": "Đã từ chối đơn bảo lưu và loại khỏi đợt đồ án.", "status": "FAILED"}, status=status.HTTP_200_OK)
 
         return Response({"detail": "Quyết định không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
 import { formatFullName } from '../../utils/nameHelper';
@@ -25,6 +26,7 @@ interface ProjectProgress {
   topic_review_status: string;
   supervisor_defense_confirmed: boolean;
   is_eligible_for_defense: boolean;
+  deferral_status?: string;
   created_at: string;
   /** Giai đoạn chuẩn hóa do backend tính — cùng số GĐ Sinh viên/GVHD nhìn thấy. */
   workflow?: ProjectWorkflow | null;
@@ -32,6 +34,7 @@ interface ProjectProgress {
 }
 
 export const ProgressMonitoringPage: React.FC = () => {
+  const navigate = useNavigate();
   const [batches, setBatches] = useState<any[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
   const [projects, setProjects] = useState<ProjectProgress[]>([]);
@@ -95,6 +98,7 @@ export const ProgressMonitoringPage: React.FC = () => {
   const countInProgress = studentProjects.filter(isInExecution).length;
   const countDefenseReady = studentProjects.filter(isDefenseEligible).length;
   const countDeferred = studentProjects.filter(isDeferred).length;
+  const countPendingDeferral = studentProjects.filter((p) => p.deferral_status === 'REQUESTED').length;
 
   return (
     <AdminLayout>
@@ -145,7 +149,27 @@ export const ProgressMonitoringPage: React.FC = () => {
           <div className="utc-prog-card">
             <span className="prog-label">Bảo Lưu Đồ Án</span>
             <span className="prog-num text-amber">{countDeferred}</span>
-            <span className="prog-sub">Khoa đã tiếp nhận & duyệt</span>
+            <span className="prog-sub">
+              {countPendingDeferral > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => navigate('/defense?tab=deferral')}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: '#c2410c',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                  }}
+                >
+                  ⏳ {countPendingDeferral} đơn đang chờ Khoa duyệt ➔
+                </button>
+              ) : (
+                'Khoa đã tiếp nhận & duyệt'
+              )}
+            </span>
           </div>
         </div>
 
@@ -209,9 +233,23 @@ export const ProgressMonitoringPage: React.FC = () => {
                         )}
                       </td>
                       <td>
-                        <span className={`utc-pill ${p.supervisor_defense_confirmed ? 'pill-green' : 'pill-amber'}`}>
-                          {p.supervisor_defense_confirmed ? '✅ Đủ Khả Năng BV' : '⏳ Đang Thực Hiện'}
-                        </span>
+                        {isDeferred(p) ? (
+                          <span className="utc-pill pill-amber">📦 Đã Bảo Lưu</span>
+                        ) : p.deferral_status === 'REQUESTED' ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate('/defense?tab=deferral')}
+                            className="utc-pill pill-amber"
+                            style={{ cursor: 'pointer', fontWeight: 700 }}
+                            title="Bấm để chuyển sang trang duyệt bảo lưu"
+                          >
+                            ⏳ Đang Xin Bảo Lưu ➔
+                          </button>
+                        ) : (
+                          <span className={`utc-pill ${p.supervisor_defense_confirmed ? 'pill-green' : 'pill-amber'}`}>
+                            {p.supervisor_defense_confirmed ? '✅ Đủ Khả Năng BV' : '⏳ Đang Thực Hiện'}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}

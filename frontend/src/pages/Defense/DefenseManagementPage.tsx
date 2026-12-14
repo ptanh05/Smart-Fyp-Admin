@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { apiClient } from '../../api/client';
 import { formatFullName } from '../../utils/nameHelper';
@@ -80,7 +81,10 @@ const extractApiErrorDetails = (data: any, fallback: string): { message: string;
 };
 
 export const DefenseManagementPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'grades' | 'deferral'>('grades');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<'grades' | 'deferral'>(() =>
+    searchParams.get('tab') === 'deferral' ? 'deferral' : 'grades'
+  );
   const [batches, setBatches] = useState<any[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
   const [councils, setCouncils] = useState<any[]>([]);
@@ -123,13 +127,35 @@ export const DefenseManagementPage: React.FC = () => {
   const finalizedCouncilCount = councils.filter((c) => Boolean(c.is_finalized)).length;
   const allCouncilsFinalized = councils.length > 0 && finalizedCouncilCount === councils.length;
 
+  const handleSwitchTab = (tab: 'grades' | 'deferral') => {
+    setActiveTab(tab);
+    const next = new URLSearchParams(searchParams);
+    if (tab === 'deferral') {
+      next.set('tab', 'deferral');
+    } else {
+      next.delete('tab');
+    }
+    setSearchParams(next, { replace: true });
+  };
+
+  useEffect(() => {
+    const paramTab = searchParams.get('tab');
+    if (paramTab === 'deferral' && activeTab !== 'deferral') {
+      setActiveTab('deferral');
+    } else if (paramTab === 'grades' && activeTab !== 'grades') {
+      setActiveTab('grades');
+    }
+  }, [searchParams]);
+
   const fetchBatches = async () => {
     try {
       const res = await apiClient.get(`/admin/batches/?_t=${Date.now()}`);
       const list = Array.isArray(res.data) ? res.data : (res.data?.results || []);
       setBatches(list);
       if (list.length > 0 && !selectedBatchId) {
-        setSelectedBatchId(list[0].id);
+        const savedId = localStorage.getItem('utc_selected_batch_id');
+        const matched = savedId ? list.find((b: any) => b.id === Number(savedId)) : null;
+        setSelectedBatchId(matched ? matched.id : list[0].id);
       }
     } catch (err) {
       console.error(err);
@@ -141,15 +167,16 @@ export const DefenseManagementPage: React.FC = () => {
     if (!selectedBatchId) return;
     try {
       setLoading(true);
-      let url = `/admin/projects/?batch_id=${selectedBatchId}`;
+      const ts = Date.now();
+      let url = `/admin/projects/?batch_id=${selectedBatchId}&_t=${ts}`;
       if (selectedCouncilId) {
         url += `&council_id=${selectedCouncilId}`;
       }
 
       const [counRes, projRes, defRes] = await Promise.all([
-        apiClient.get(`/admin/councils/?batch_id=${selectedBatchId}&_t=${Date.now()}`),
+        apiClient.get(`/admin/councils/?batch_id=${selectedBatchId}&_t=${ts}`),
         apiClient.get(url),
-        apiClient.get(`/admin/deferrals/?batch_id=${selectedBatchId}`).catch(() => ({ data: [] })),
+        apiClient.get(`/admin/deferrals/?batch_id=${selectedBatchId}&_t=${ts}`).catch(() => ({ data: [] })),
       ]);
       const councilsList = Array.isArray(counRes.data) ? counRes.data : (counRes.data?.results || []);
       setCouncils(councilsList);
@@ -455,6 +482,37 @@ export const DefenseManagementPage: React.FC = () => {
     }
   };
 
+  const handleDownloadDeferralEvidence = async (deferralId: number, fileName?: string) => {
+    try {
+      const res = await apiClient.get(`/admin/deferrals/${deferralId}/evidence/`, {
+        responseType: 'blob',
+      });
+      const blobUrl = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.setAttribute('download', fileName || `minh_chung_bao_luu_${deferralId}`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(blobUrl);
+    } catch (err: any) {
+      alert('Không thể tải tệp minh chứng: ' + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const formatDeferralDate = (iso?: string | null): string => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('vi-VN', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
   const deferralByProjectId = new Map<number, any>();
   deferralRequests.forEach((req) => {
     if (req.project && !deferralByProjectId.has(req.project)) {
@@ -462,12 +520,77 @@ export const DefenseManagementPage: React.FC = () => {
     }
   });
 
-  const deferralCandidates = projects.filter(
-    (p) =>
+  const mergedDeferralMap = new Map<number, ProjectAdmin>();
+  projects.forEach((p) => {
+    const req = deferralByProjectId.get(p.id);
+    if (
       p.deferral_status === 'REQUESTED' ||
       p.deferral_status === 'APPROVED' ||
+      p.deferral_status === 'REJECTED' ||
       p.final_academic_eligibility === 'INELIGIBLE' ||
-      deferralByProjectId.get(p.id)?.status === 'PENDING'
+      Boolean(req)
+    ) {
+      mergedDeferralMap.set(p.id, p);
+    }
+  });
+
+  // Hợp nhất cả các đơn từ /admin/deferrals/ không có trong danh sách projects hiện tại
+  // (ví dụ khi đang lọc theo Hội đồng hoặc sinh viên chưa được gán hội đồng)
+  deferralRequests.forEach((req) => {
+    if (!req.project || mergedDeferralMap.has(req.project)) return;
+    const derivedDeferralStatus =
+      req.project_deferral_status && req.project_deferral_status !== 'NONE'
+        ? req.project_deferral_status
+        : req.status === 'PENDING'
+        ? 'REQUESTED'
+        : req.status;
+    mergedDeferralMap.set(req.project, {
+      id: req.project,
+      student: req.student,
+      student_name: req.student_name || '',
+      student_reg_no: req.student_reg_no || '',
+      student_class: req.student_class || '',
+      supervisor_name: req.supervisor_name || '',
+      reviewer_name: '',
+      council: null,
+      council_name: '',
+      topic_title_vi: req.topic_title_vi || '',
+      status: req.project_status || (req.status === 'APPROVED' ? 'DEFERRED' : 'IN_PROGRESS'),
+      supervisor_defense_confirmed: Boolean(req.supervisor_defense_confirmed),
+      final_academic_eligibility: req.final_academic_eligibility || 'PENDING',
+      final_academic_notes: req.final_academic_notes || '',
+      deferral_status: derivedDeferralStatus,
+      deferral_reason: req.reason || '',
+      supervisor_score: null,
+      reviewer_score: null,
+      final_score_10: null,
+      final_score_4: null,
+      final_letter_grade: '',
+      is_passed: false,
+    });
+  });
+
+  const getEffectiveDeferralStatus = (proj: ProjectAdmin): string => {
+    const req = deferralByProjectId.get(proj.id);
+    if (req?.status === 'PENDING') return 'REQUESTED';
+    if (proj.deferral_status && proj.deferral_status !== 'NONE') return proj.deferral_status;
+    if (req?.status === 'APPROVED' || req?.status === 'REJECTED') return req.status;
+    return 'NONE';
+  };
+
+  const deferralCandidates = Array.from(mergedDeferralMap.values()).sort((a, b) => {
+    const rank = (proj: ProjectAdmin) => {
+      const st = getEffectiveDeferralStatus(proj);
+      if (st === 'REQUESTED') return 0;
+      if (proj.final_academic_eligibility === 'INELIGIBLE' && st === 'NONE') return 1;
+      if (st === 'APPROVED') return 2;
+      return 3;
+    };
+    return rank(a) - rank(b);
+  });
+
+  const pendingDeferralRows = deferralCandidates.filter(
+    (p) => getEffectiveDeferralStatus(p) === 'REQUESTED'
   );
 
   return (
@@ -477,17 +600,54 @@ export const DefenseManagementPage: React.FC = () => {
         <div className="utc-subnav-tabs">
           <button
             className={`utc-subnav-btn ${activeTab === 'grades' ? 'active' : ''}`}
-            onClick={() => setActiveTab('grades')}
+            onClick={() => handleSwitchTab('grades')}
           >
             📊 Điểm Số, Biên Bản & Tổng Hợp
           </button>
           <button
             className={`utc-subnav-btn ${activeTab === 'deferral' ? 'active' : ''}`}
-            onClick={() => setActiveTab('deferral')}
+            onClick={() => handleSwitchTab('deferral')}
           >
-            📋 Rà Soát Học Vụ & Nhánh Bảo Lưu ({deferralCandidates.length})
+            <span>📋 Rà Soát Học Vụ & Nhánh Bảo Lưu ({deferralCandidates.length})</span>
+            {pendingDeferralRows.length > 0 && (
+              <span className="utc-subnav-alert-badge">
+                {pendingDeferralRows.length} chờ duyệt
+              </span>
+            )}
           </button>
         </div>
+
+        {/* Banner cảnh báo nổi bật khi có đơn xin bảo lưu chờ duyệt */}
+        {activeTab === 'grades' && pendingDeferralRows.length > 0 && (
+          <div className="utc-pending-deferral-banner" role="status">
+            <div className="utc-pending-deferral-banner__info">
+              <span className="utc-pending-deferral-banner__icon" aria-hidden="true">⏳</span>
+              <div>
+                <strong>
+                  Có {pendingDeferralRows.length} đơn xin bảo lưu đồ án đang chờ Khoa xét duyệt
+                </strong>
+                <p>
+                  Sinh viên:{' '}
+                  {pendingDeferralRows
+                    .slice(0, 3)
+                    .map((p) => `${formatFullName(p.student_name)} (${p.student_reg_no})`)
+                    .join(', ')}
+                  {pendingDeferralRows.length > 3
+                    ? ` và ${pendingDeferralRows.length - 3} sinh viên khác`
+                    : ''}
+                  .
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleSwitchTab('deferral')}
+              className="utc-pending-deferral-banner__btn"
+            >
+              Xem &amp; Duyệt Bảo Lưu ➔
+            </button>
+          </div>
+        )}
 
         {/* Header Bar */}
         <div className="utc-defense-header-bar">
@@ -702,10 +862,22 @@ export const DefenseManagementPage: React.FC = () => {
                   </thead>
                   <tbody>
                     {projects.map((proj) => {
-                      const isDeferred = proj.deferral_status === 'APPROVED';
+                      const effectiveDeferral = getEffectiveDeferralStatus(proj);
+                      const isDeferred = effectiveDeferral === 'APPROVED';
+                      const isPendingDeferral = effectiveDeferral === 'REQUESTED';
+                      const isRejectedDeferral = effectiveDeferral === 'REJECTED';
                       const sigInfo = councilSignatures?.by_project?.[String(proj.id)];
                       return (
-                        <tr key={proj.id} className={isDeferred ? 'utc-row-deferred' : undefined}>
+                        <tr
+                          key={proj.id}
+                          className={
+                            isDeferred
+                              ? 'utc-row-deferred'
+                              : isPendingDeferral
+                              ? 'utc-row-deferral-pending'
+                              : undefined
+                          }
+                        >
                           <td className="utc-cell-bold">{proj.student_reg_no}</td>
                           <td>
                             <div className="utc-cell-semibold">{formatFullName(proj.student_name)}</div>
@@ -740,6 +912,17 @@ export const DefenseManagementPage: React.FC = () => {
                           <td>
                             {isDeferred ? (
                               <span className="utc-badge-deferral">BẢO LƯU</span>
+                            ) : isPendingDeferral ? (
+                              <button
+                                type="button"
+                                onClick={() => handleSwitchTab('deferral')}
+                                className="utc-badge-deferral-pending"
+                                title="Sinh viên đã nộp đơn xin bảo lưu — bấm để xem và xét duyệt"
+                              >
+                                ⏳ Chờ duyệt bảo lưu
+                              </button>
+                            ) : isRejectedDeferral && proj.status === 'FAILED' ? (
+                              <span className="utc-badge-fail">TỪ CHỐI BẢO LƯU</span>
                             ) : proj.is_passed ? (
                               <span className="utc-badge-pass">ĐẠT</span>
                             ) : proj.final_score_10 !== null ? (
@@ -812,10 +995,21 @@ export const DefenseManagementPage: React.FC = () => {
                       </td>
                     </tr>
                   ) : (
-                    deferralCandidates.map((proj) => (
+                    deferralCandidates.map((proj) => {
+                      const req = deferralByProjectId.get(proj.id);
+                      const effectiveDeferral = getEffectiveDeferralStatus(proj);
+                      return (
                       <tr key={proj.id}>
                         <td className="utc-cell-bold">{proj.student_reg_no}</td>
-                        <td className="utc-cell-semibold">{formatFullName(proj.student_name)}</td>
+                        <td>
+                          <div className="utc-cell-semibold">{formatFullName(proj.student_name)}</div>
+                          {proj.student_class && <div className="utc-cell-sub">{proj.student_class}</div>}
+                          {proj.topic_title_vi && (
+                            <div className="utc-cell-sub" title={proj.topic_title_vi}>
+                              Đề tài: {proj.topic_title_vi}
+                            </div>
+                          )}
+                        </td>
                         <td>
                           <span className={`utc-pill ${proj.supervisor_defense_confirmed ? 'pill-green' : 'pill-amber'}`}>
                             {proj.supervisor_defense_confirmed ? 'Đủ khả năng BV' : 'Chưa xác nhận'}
@@ -837,24 +1031,50 @@ export const DefenseManagementPage: React.FC = () => {
                           </span>
                         </td>
                         <td>
-                          <span className={`utc-deferral-status status-${(proj.deferral_status || 'none').toLowerCase()}`}>
-                            {proj.deferral_status === 'APPROVED'
+                          <span className={`utc-deferral-status status-${effectiveDeferral.toLowerCase()}`}>
+                            {effectiveDeferral === 'APPROVED'
                               ? '✅ Đã Duyệt Bảo Lưu'
-                              : proj.deferral_status === 'REJECTED'
+                              : effectiveDeferral === 'REJECTED'
                               ? '🚫 Từ Chối Bảo Lưu (Loại)'
-                              : '⏳ Đơn Xin Bảo Lưu'}
+                              : effectiveDeferral === 'REQUESTED'
+                              ? '⏳ Đơn Xin Bảo Lưu (Chờ duyệt)'
+                              : '⚠️ Chưa đủ ĐK học vụ'}
                           </span>
                         </td>
                         <td className="utc-cell-notes-col">
                           <span className="utc-cell-notes">
-                            {proj.deferral_reason || deferralByProjectId.get(proj.id)?.reason || proj.final_academic_notes || '—'}
+                            {req?.reason || proj.deferral_reason || proj.final_academic_notes || '—'}
                           </span>
-                          {deferralByProjectId.get(proj.id)?.supervisor_feedback && (
-                            <div style={{ marginTop: '4px', fontSize: '0.78rem', color: '#0369a1', background: '#f0f9ff', padding: '4px 6px', borderRadius: '6px', border: '1px solid #bae6fd' }}>
-                              💬 <b>GVHD:</b> {deferralByProjectId.get(proj.id).supervisor_feedback}
+                          {req?.submitted_at && (
+                            <div className="utc-cell-sub">
+                              🕒 Gửi lúc: {formatDeferralDate(req.submitted_at)}
                             </div>
                           )}
-                          {deferralByProjectId.get(proj.id)?.created_by_admin && (
+                          {req?.has_evidence_file && (
+                            <div style={{ marginTop: '5px' }}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDownloadDeferralEvidence(req.id, req.evidence_file_name)
+                                }
+                                className="utc-evidence-download-btn"
+                                title="Tải tệp minh chứng sinh viên đính kèm"
+                              >
+                                📎 {req.evidence_file_name || 'Tải tệp minh chứng'}
+                              </button>
+                            </div>
+                          )}
+                          {req?.supervisor_feedback && (
+                            <div style={{ marginTop: '4px', fontSize: '0.78rem', color: '#0369a1', background: '#f0f9ff', padding: '4px 6px', borderRadius: '6px', border: '1px solid #bae6fd' }}>
+                              💬 <b>GVHD:</b> {req.supervisor_feedback}
+                            </div>
+                          )}
+                          {req?.admin_notes && effectiveDeferral !== 'REQUESTED' && (
+                            <div style={{ marginTop: '4px', fontSize: '0.76rem', color: '#475569' }}>
+                              🏛️ <b>Ghi chú Khoa:</b> {req.admin_notes}
+                            </div>
+                          )}
+                          {req?.created_by_admin && (
                             <div style={{ marginTop: '3px', fontSize: '0.72rem', color: '#4338ca', fontWeight: 600 }}>
                               🏛️ Khoa lập hộ SV
                             </div>
@@ -862,7 +1082,7 @@ export const DefenseManagementPage: React.FC = () => {
                         </td>
                         <td>
                           <div className="utc-action-btn-group">
-                            {proj.deferral_status !== 'APPROVED' && (
+                            {effectiveDeferral !== 'APPROVED' && (
                               <button
                                 onClick={() => handleDeferralDecision(proj.id, 'APPROVE_DEFERRAL', proj.student_reg_no)}
                                 className="utc-btn-sm-approve"
@@ -871,7 +1091,7 @@ export const DefenseManagementPage: React.FC = () => {
                                 ✓ Duyệt Bảo Lưu
                               </button>
                             )}
-                            {proj.deferral_status !== 'REJECTED' && (
+                            {effectiveDeferral !== 'REJECTED' && (
                               <button
                                 onClick={() => handleDeferralDecision(proj.id, 'REJECT_DEFERRAL', proj.student_reg_no)}
                                 className="utc-btn-sm-reject"
@@ -883,7 +1103,8 @@ export const DefenseManagementPage: React.FC = () => {
                           </div>
                         </td>
                       </tr>
-                    ))
+                    );
+                    })
                   )}
                 </tbody>
               </table>

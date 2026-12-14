@@ -79,6 +79,7 @@ from .views_enhancements import (
     FinalizeSupplementaryRegistrationAPIView,
     AdminEditAcademicRecordAPIView,
     AdminDeferralListCreateAPIView,
+    AdminDeferralEvidenceDownloadAPIView,
     AdminDefenseScheduleSlotListCreateAPIView,
     AdminDefenseScheduleSlotDetailAPIView,
     CouncilReopenAndNotifyAPIView,
@@ -269,6 +270,7 @@ urlpatterns = [
     path("admin/batches/<int:batch_id>/supplementary/finalize/", FinalizeSupplementaryRegistrationAPIView.as_view(), name="admin-batch-supplementary-finalize"),
     path("admin/projects/<int:pk>/academic-record/", AdminEditAcademicRecordAPIView.as_view(), name="admin-project-academic-record"),
     path("admin/deferrals/", AdminDeferralListCreateAPIView.as_view(), name="admin-deferrals"),
+    path("admin/deferrals/<int:pk>/evidence/", AdminDeferralEvidenceDownloadAPIView.as_view(), name="admin-deferral-evidence"),
 
     # Manual Defense Schedule Slots, Reopen/Notify & Minutes Signatures
     path("admin/defense/slots/", AdminDefenseScheduleSlotListCreateAPIView.as_view(), name="admin-defense-slots"),
