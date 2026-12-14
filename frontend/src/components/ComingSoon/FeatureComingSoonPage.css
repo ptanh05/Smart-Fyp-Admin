@@ -1,0 +1,236 @@
+/* SmartFYP Admin — Coming Soon Card (Dark Mode synced with Admin Sidebar palette) */
+
+.utc-coming-soon-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(100vh - 150px);
+  padding: 2rem 1rem;
+  width: 100%;
+}
+
+.utc-coming-soon-card {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  max-width: 540px;
+  padding: 3rem 2.5rem 2.5rem;
+  border-radius: 20px;
+  background: linear-gradient(160deg, #0f172a 0%, #162238 55%, #1e293b 100%);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  box-shadow:
+    0 24px 48px -16px rgba(15, 23, 42, 0.42),
+    0 8px 20px -8px rgba(15, 23, 42, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  animation: utcComingSoonEnter 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.utc-coming-soon-card__glow {
+  position: absolute;
+  top: -90px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 320px;
+  height: 180px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(56, 189, 248, 0.22) 0%,
+    rgba(2, 132, 199, 0.08) 45%,
+    transparent 75%
+  );
+  pointer-events: none;
+}
+
+.utc-coming-soon__badge {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.38rem 0.9rem;
+  border-radius: 9999px;
+  background: rgba(56, 189, 248, 0.13);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  color: #38bdf8;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin-bottom: 1.5rem;
+}
+
+.utc-coming-soon__pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.65);
+  animation: utcComingSoonPulse 2s ease-out infinite;
+}
+
+.utc-coming-soon__badge-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.utc-coming-soon__icon-wrap {
+  position: relative;
+  z-index: 1;
+  width: 76px;
+  height: 76px;
+  border-radius: 20px;
+  background: linear-gradient(145deg, rgba(56, 189, 248, 0.16), rgba(245, 158, 11, 0.14));
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow:
+    0 12px 28px -10px rgba(2, 132, 199, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fbbf24;
+  margin-bottom: 1.35rem;
+}
+
+.utc-coming-soon__svg {
+  width: 36px;
+  height: 36px;
+}
+
+.utc-coming-soon__module {
+  position: relative;
+  z-index: 1;
+  margin: 0 0 0.45rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #7dd3fc;
+  text-transform: uppercase;
+}
+
+.utc-coming-soon__title {
+  position: relative;
+  z-index: 1;
+  margin: 0 0 0.75rem;
+  font-size: 1.6rem;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: #f8fafc;
+}
+
+.utc-coming-soon__desc {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  max-width: 410px;
+  font-size: 0.95rem;
+  line-height: 1.65;
+  color: #94a3b8;
+}
+
+.utc-coming-soon__divider {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 1px;
+  margin: 1.75rem 0 1.35rem;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(148, 163, 184, 0.24) 50%,
+    transparent 100%
+  );
+}
+
+.utc-coming-soon__back-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.62rem 1.25rem;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  background: rgba(56, 189, 248, 0.12);
+  color: #e0f2fe;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+
+.utc-coming-soon__back-btn:hover {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.utc-coming-soon__back-btn:active {
+  transform: translateY(0);
+}
+
+.utc-coming-soon__back-btn:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+@keyframes utcComingSoonEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes utcComingSoonPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.65);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(56, 189, 248, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0);
+  }
+}
+
+@media (max-width: 640px) {
+  .utc-coming-soon-stage {
+    min-height: calc(100vh - 120px);
+    padding: 1.25rem 0.5rem;
+  }
+
+  .utc-coming-soon-card {
+    padding: 2.25rem 1.4rem 1.85rem;
+    border-radius: 16px;
+  }
+
+  .utc-coming-soon__icon-wrap {
+    width: 64px;
+    height: 64px;
+    border-radius: 16px;
+  }
+
+  .utc-coming-soon__svg {
+    width: 30px;
+    height: 30px;
+  }
+
+  .utc-coming-soon__title {
+    font-size: 1.32rem;
+  }
+
+  .utc-coming-soon__desc {
+    font-size: 0.88rem;
+  }
+}

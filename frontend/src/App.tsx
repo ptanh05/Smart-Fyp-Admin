@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { AdminAuthProvider, useAdminAuth } from './auth/AdminAuthContext';
 import { ProtectedAdminRoute } from './auth/ProtectedAdminRoute';
 import { AdminLayout } from './components/layout/AdminLayout';
+import { FeatureComingSoonPage } from './components/ComingSoon/FeatureComingSoonPage';
 
 // Route Code Splitting: Lazy-load admin pages for fast initial load & reduced bundle size
 const AdminLoginPage = lazy(() => import('./pages/Login/AdminLoginPage').then(m => ({ default: m.AdminLoginPage })));
@@ -28,6 +29,24 @@ const ThesisArchivePage = lazy(() => import('./pages/ThesisArchive/ThesisArchive
 const DataRetentionPage = lazy(() => import('./pages/DataRetention/DataRetentionPage').then(m => ({ default: m.DataRetentionPage })));
 const FeatureAuditLogsPage = lazy(() => import('./pages/FeatureAuditLogs/FeatureAuditLogsPage').then(m => ({ default: m.FeatureAuditLogsPage })));
 const AppealsPage = lazy(() => import('./pages/Appeals/AppealsPage').then(m => ({ default: m.AppealsPage })));
+
+// 5 trang tính năng chưa hoàn thiện tạm thời hiển thị Coming Soon;
+// giữ nguyên toàn bộ mã nguồn trang gốc để bật lại nhanh khi sẵn sàng.
+const COMING_SOON_PAGES: Record<string, { label: string; enabled: boolean }> = {
+  '/rubrics': { label: 'Quản Lý Rubric', enabled: true },
+  '/archive': { label: 'Kho Lưu Trữ Đồ Án', enabled: true },
+  '/data-retention': { label: 'Lưu Giữ Dữ Liệu', enabled: true },
+  '/feature-audit-logs': { label: 'Nhật Ký Hành Động', enabled: true },
+  '/appeals': { label: 'Phúc Khảo / Bảo Vệ Lại', enabled: true },
+};
+
+const FeatureGate: React.FC<{ path: string; element: React.ReactNode }> = ({ path, element }) => {
+  const config = COMING_SOON_PAGES[path];
+  if (config?.enabled) {
+    return <FeatureComingSoonPage featureName={config.label} />;
+  }
+  return <>{element}</>;
+};
 
 const AdminLoadingFallback: React.FC = () => (
   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh', gap: '12px' }}>
@@ -76,12 +95,10 @@ const RoleRoute: React.FC<{
   );
 };
 
-export const App: React.FC = () => {
+export const AppRoutes: React.FC = () => {
   return (
-    <Router>
-      <AdminAuthProvider>
-        <Suspense fallback={<AdminLoadingFallback />}>
-          <Routes>
+    <Suspense fallback={<AdminLoadingFallback />}>
+      <Routes>
             <Route path="/login" element={<AdminLoginPage />} />
             <Route path="/register" element={<AdminRegisterPage />} />
 
@@ -280,7 +297,7 @@ export const App: React.FC = () => {
               element={
                 <ProtectedAdminRoute>
                   <RoleRoute allow={['admin']}>
-                    <RubricManagementPage />
+                    <FeatureGate path="/rubrics" element={<RubricManagementPage />} />
                   </RoleRoute>
                 </ProtectedAdminRoute>
               }
@@ -291,7 +308,7 @@ export const App: React.FC = () => {
               element={
                 <ProtectedAdminRoute>
                   <RoleRoute allow={['admin']}>
-                    <ThesisArchivePage />
+                    <FeatureGate path="/archive" element={<ThesisArchivePage />} />
                   </RoleRoute>
                 </ProtectedAdminRoute>
               }
@@ -302,7 +319,7 @@ export const App: React.FC = () => {
               element={
                 <ProtectedAdminRoute>
                   <RoleRoute allow={['admin']}>
-                    <DataRetentionPage />
+                    <FeatureGate path="/data-retention" element={<DataRetentionPage />} />
                   </RoleRoute>
                 </ProtectedAdminRoute>
               }
@@ -313,7 +330,7 @@ export const App: React.FC = () => {
               element={
                 <ProtectedAdminRoute>
                   <RoleRoute allow={['admin']}>
-                    <FeatureAuditLogsPage />
+                    <FeatureGate path="/feature-audit-logs" element={<FeatureAuditLogsPage />} />
                   </RoleRoute>
                 </ProtectedAdminRoute>
               }
@@ -324,7 +341,7 @@ export const App: React.FC = () => {
               element={
                 <ProtectedAdminRoute>
                   <RoleRoute allow={['admin', 'academic_staff']}>
-                    <AppealsPage />
+                    <FeatureGate path="/appeals" element={<AppealsPage />} />
                   </RoleRoute>
                 </ProtectedAdminRoute>
               }
@@ -334,6 +351,14 @@ export const App: React.FC = () => {
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </Suspense>
+  );
+};
+
+export const App: React.FC = () => {
+  return (
+    <Router>
+      <AdminAuthProvider>
+        <AppRoutes />
       </AdminAuthProvider>
     </Router>
   );
